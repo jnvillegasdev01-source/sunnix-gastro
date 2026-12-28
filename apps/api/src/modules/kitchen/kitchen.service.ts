@@ -14,6 +14,7 @@ import { AuthUser } from '../../shared/auth/current-user.decorator';
 import { PrismaService } from '../../shared/prisma/prisma.service';
 import { OrdersService } from '../orders/orders.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
+import { NotificationsService } from '../notifications/notifications.service';
 
 const VALID_TRANSITIONS: Record<PrismaComandaStatus, PrismaComandaStatus[]> = {
   NEW: ['IN_PREPARATION', 'CANCELED'],
@@ -30,6 +31,7 @@ export class KitchenService {
     private readonly prisma: PrismaService,
     private readonly realtime: RealtimeGateway,
     private readonly ordersService: OrdersService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   async listStations(user: AuthUser) {
@@ -241,6 +243,15 @@ export class KitchenService {
         SocketEvents.COMANDA_STATUS_CHANGED,
         updated,
       );
+      if (updated.status === 'READY') {
+        void this.notifications.sendToUser(user.organizationId, waiterId, {
+          title: `Comanda lista · Mesa ${updated.order.tableSession.diningTable.number}`,
+          body: `Retirá Comanda #${String(updated.comandaNumber).padStart(3, '0')} en ${updated.prepStation.name}.`,
+          url: '/waiter',
+          tag: `comanda-ready-${updated.id}`,
+          urgent: true,
+        });
+      }
     }
 
     return updated;

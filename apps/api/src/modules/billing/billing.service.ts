@@ -15,12 +15,14 @@ import {
 import { AuthUser } from '../../shared/auth/current-user.decorator';
 import { PrismaService } from '../../shared/prisma/prisma.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
+import { NotificationsService } from '../notifications/notifications.service';
 
 @Injectable()
 export class BillingService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly realtime: RealtimeGateway,
+    private readonly notifications: NotificationsService,
   ) {}
 
   /**
@@ -118,6 +120,7 @@ export class BillingService {
           sessionId: session.id,
           branchId: session.branchId,
           waiterId: session.assignedWaiterId,
+          tableNumber: session.diningTable.number,
         };
       },
     );
@@ -143,6 +146,17 @@ export class BillingService {
           SocketRooms.branchWaiter(result.branchId, result.waiterId),
           SocketEvents.BILL_REQUESTED,
           result.bill,
+        );
+        void this.notifications.sendToUser(
+          tableRef.organizationId,
+          result.waiterId,
+          {
+            title: `Cuenta solicitada · Mesa ${result.tableNumber ?? ''}`,
+            body: 'El cliente pidió la cuenta desde su celular.',
+            url: '/waiter',
+            tag: `bill-${result.bill.id}`,
+            urgent: false,
+          },
         );
       }
     }

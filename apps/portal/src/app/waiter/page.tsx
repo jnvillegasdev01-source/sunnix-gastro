@@ -3,10 +3,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { SocketEvents } from '@sunnix/shared';
-import {
-  StaffLoginCard,
-  StaffSession,
-} from '@/components/StaffLoginCard';
+import { toast } from 'sonner';
+import { PortalShell } from '@/components/PortalShell';
+import { StaffLoginCard, StaffSession } from '@/components/StaffLoginCard';
+import { playAlertSound } from '@/lib/alerts';
 import {
   apiFetch,
   BILL_STATUS_LABEL,
@@ -26,6 +26,7 @@ interface TableRow {
   sessions: Array<{
     id: string;
     guestCount: number;
+    sessionPin: string | null;
     bill: { totalCents: number; status: string } | null;
   }>;
 }
@@ -73,11 +74,14 @@ export default function WaiterPortalPage() {
   const [orders, setOrders] = useState<OrderRow[]>([]);
   const [attentions, setAttentions] = useState<AttentionRow[]>([]);
   const [bills, setBills] = useState<BillRow[]>([]);
+  const [search, setSearch] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    const raw = sessionStorage.getItem(STORAGE_KEY);
+    const raw =
+      sessionStorage.getItem(STORAGE_KEY) ??
+      sessionStorage.getItem('sunnix_portal_session');
     if (raw) {
       try {
         setSession(JSON.parse(raw) as StaffSession);
@@ -128,14 +132,42 @@ export default function WaiterPortalPage() {
     };
     socket.on('connect', joinAndSync);
     socket.on(SocketEvents.TABLE_OPENED, loadData);
-    socket.on(SocketEvents.ORDER_SUBMITTED, loadData);
+    socket.on(SocketEvents.ORDER_SUBMITTED, (ord: { orderNumber?: number; tableSession?: { diningTable?: { number?: string } } }) => {
+      playAlertSound('urgent');
+      toast.warning(
+        `Nuevo pedido #${ord?.orderNumber ?? ''} · Mesa ${ord?.tableSession?.diningTable?.number ?? ''}`,
+      );
+      void loadData();
+    });
     socket.on(SocketEvents.ORDER_ACCEPTED, loadData);
     socket.on(SocketEvents.ORDER_REJECTED, loadData);
-    socket.on(SocketEvents.COMANDA_STATUS_CHANGED, loadData);
-    socket.on(SocketEvents.ITEM_OUT_OF_STOCK, loadData);
-    socket.on(SocketEvents.ATTENTION_REQUESTED, loadData);
+    socket.on(SocketEvents.COMANDA_STATUS_CHANGED, (c: { status?: string; comandaNumber?: number; prepStation?: { name?: string }; order?: { tableSession?: { diningTable?: { number?: string } } } }) => {
+      if (c?.status === 'READY') {
+        playAlertSound('urgent');
+        toast.success(
+          `Comanda lista en ${c?.prepStation?.name ?? 'sector'} · Mesa ${c?.order?.tableSession?.diningTable?.number ?? ''}`,
+        );
+      }
+      void loadData();
+    });
+    socket.on(SocketEvents.ITEM_OUT_OF_STOCK, (notice: { productName?: string; tableNumber?: string }) => {
+      playAlertSound('order');
+      toast.error(`Producto agotado: ${notice?.productName ?? ''} (Mesa ${notice?.tableNumber ?? ''})`);
+      void loadData();
+    });
+    socket.on(SocketEvents.ATTENTION_REQUESTED, (att: { reason?: string; tableSession?: { diningTable?: { number?: string } } }) => {
+      playAlertSound('urgent');
+      toast.warning(
+        `Mesa ${att?.tableSession?.diningTable?.number ?? ''} te llama: ${att?.reason || 'Atención general'}`,
+      );
+      void loadData();
+    });
     socket.on(SocketEvents.ATTENTION_UPDATED, loadData);
-    socket.on(SocketEvents.BILL_REQUESTED, loadData);
+    socket.on(SocketEvents.BILL_REQUESTED, () => {
+      playAlertSound('order');
+      toast.info('Una mesa solicitó la cuenta');
+      void loadData();
+    });
     socket.on(SocketEvents.BILL_UPDATED, loadData);
     socket.on(SocketEvents.TABLE_CLOSED, loadData);
     return () => {
@@ -147,11 +179,19 @@ export default function WaiterPortalPage() {
     if (!session) return;
     setBusyId(diningTableId);
     try {
-      await apiFetch('/sessions/open', {
-        method: 'POST',
-        token: session.accessToken,
-        body: JSON.stringify({ diningTableId, guestCount: 4 }),
-      });
+      const opened = await apiFetch<{ sessionPin?: string | null }>(
+        '/sessions/open',
+        {
+          method: 'POST',
+          token: session.accessToken,
+          body: JSON.stringify({ diningTableId, guestCount: 4 }),
+        },
+      );
+      if (opened?.sessionPin) {
+        toast.success(`Mesa abierta · PIN de sesión: ${opened.sessionPin}`, {
+          duration: 8000,
+        });
+      }
       await loadData();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Error al abrir mesa');
@@ -254,7 +294,7 @@ export default function WaiterPortalPage() {
   if (!session) {
     return (
       <StaffLoginCard
-        title="02 · Gestión de mozos"
+        title="02 · Salón y Mozos"
         defaultEmail="martin@argento.com"
         onAuthenticated={handleAuth}
       />
@@ -265,213 +305,191 @@ export default function WaiterPortalPage() {
   const readyOrPickedComandas = orders.flatMap((ord) =>
     ord.comandas
       .filter((c) => c.status === 'READY' || c.status === 'PICKED_UP')
-      .map((c) => ({ ...c, orderNumber: ord.orderNumber, tableNumber: ord.tableSession.diningTable.number })),
+      .map((c) => ({
+        ...c,
+        orderNumber: ord.orderNumber,
+        tableNumber: ord.tableSession.diningTable.number,
+      })),
+  );
+  const requestedBills = bills.filter(
+    (b) => b.status === 'BILL_REQUESTED' || b.status === 'BILL_PRESENTED',
+  );
+  const filteredTables = tables.filter(
+    (t) =>
+      !search.trim() ||
+      t.number.includes(search.trim()) ||
+      t.sector.name.toLowerCase().includes(search.toLowerCase()),
+  );
+
+  const rightPanel = (
+    <div className="space-y-4 rounded-3xl border border-[#27272E] bg-[#18181C] p-5">
+      <div className="flex items-center justify-between">
+        <h2 className="text-base font-bold text-[#F5F2EB]">
+          Cola en vivo
+        </h2>
+        <span className="rounded-full bg-[#C8232C]/20 px-2.5 py-0.5 text-xs font-bold text-[#F87171]">
+          {pendingOrders.length + attentions.length + requestedBills.length} activas
+        </span>
+      </div>
+
+      {/* Attention Calls */}
+      {attentions.map((att) => (
+        <div
+          key={att.id}
+          className="rounded-2xl border border-[#C8232C]/60 bg-[#C8232C]/10 p-4"
+        >
+          <p className="text-sm font-bold text-[#F5F2EB]">
+            🔔 Mesa {att.tableSession.diningTable.number} te llama
+          </p>
+          <p className="mt-0.5 text-xs text-[#9A989E]">
+            {att.reason || 'Solicitud de atención'}
+          </p>
+          <div className="mt-3 flex gap-2">
+            {att.status === 'PENDING' && (
+              <button
+                disabled={busyId === att.id}
+                onClick={() => updateAttention(att.id, 'ACKNOWLEDGED')}
+                className="flex-1 rounded-xl bg-[#C8232C] py-2 text-xs font-bold text-white"
+              >
+                Voy a la mesa
+              </button>
+            )}
+            <button
+              disabled={busyId === att.id}
+              onClick={() => updateAttention(att.id, 'RESOLVED')}
+              className="flex-1 rounded-xl bg-[#212127] py-2 text-xs font-semibold text-emerald-400"
+            >
+              Atendida
+            </button>
+          </div>
+        </div>
+      ))}
+
+      {/* Pending Acceptance Orders */}
+      {pendingOrders.map((ord) => (
+        <div
+          key={ord.id}
+          className="rounded-2xl border border-[#27272E] bg-[#141417] p-4"
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-sm font-bold text-[#F5F2EB]">
+              Mesa {ord.tableSession.diningTable.number} · #{String(ord.orderNumber).padStart(3, '0')}
+            </span>
+            <span className="text-xs font-bold text-[#C89B54]">
+              {formatArs(ord.subtotalCents)}
+            </span>
+          </div>
+          <ul className="my-2.5 space-y-1 border-y border-[#27272E] py-2 text-xs text-[#9A989E]">
+            {ord.items.map((item) => (
+              <li key={item.id}>
+                {item.quantity} × {item.productNameSnapshot}
+                {item.notes ? ` (${item.notes})` : ''}
+              </li>
+            ))}
+          </ul>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              disabled={busyId === ord.id}
+              onClick={() => acceptOrder(ord.id)}
+              className="rounded-xl bg-[#C8232C] py-2 text-xs font-bold text-white hover:bg-[#DC2626]"
+            >
+              Aceptar
+            </button>
+            <button
+              disabled={busyId === ord.id}
+              onClick={() => rejectOrder(ord.id)}
+              className="rounded-xl border border-[#27272E] py-2 text-xs font-semibold text-[#9A989E] hover:text-white"
+            >
+              Rechazar
+            </button>
+          </div>
+        </div>
+      ))}
+
+      {/* Requested Bills */}
+      {requestedBills.map((b) => (
+        <div
+          key={b.id}
+          className="rounded-2xl border border-dashed border-[#27272E] bg-[#141417] p-4"
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-sm font-bold text-[#F5F2EB]">
+              💳 Mesa {b.tableSession.diningTable.number}
+            </span>
+            <span className="text-xs font-bold text-[#C89B54]">
+              {formatArs(b.totalCents)}
+            </span>
+          </div>
+          <p className="mt-1 text-xs text-[#9A989E]">
+            {BILL_STATUS_LABEL[b.status] ?? b.status}
+          </p>
+          <div className="mt-3">
+            {b.status === 'BILL_REQUESTED' ? (
+              <button
+                disabled={busyId === b.id}
+                onClick={() => presentBill(b.id)}
+                className="w-full rounded-xl bg-[#C8232C] py-2 text-xs font-bold text-white"
+              >
+                Entregar cuenta
+              </button>
+            ) : (
+              <Link
+                href="/cashier"
+                className="block w-full rounded-xl border border-[#C89B54]/50 py-2 text-center text-xs font-semibold text-[#C89B54]"
+              >
+                Ir a cobro →
+              </Link>
+            )}
+          </div>
+        </div>
+      ))}
+
+      {pendingOrders.length === 0 &&
+        attentions.length === 0 &&
+        requestedBills.length === 0 && (
+          <p className="py-6 text-center text-xs text-[#9A989E]">
+            Todo al día. Sin pedidos ni llamados pendientes.
+          </p>
+        )}
+    </div>
   );
 
   return (
-    <main className="mx-auto min-h-screen max-w-4xl px-5 py-6">
-      <header className="mb-6 flex items-center justify-between">
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[#D8B36A]">
-            Gestión de salón
-          </p>
-          <h1 className="text-2xl font-bold text-white">
-            Mozo · {session.user.fullName}
-          </h1>
-        </div>
-        <button
-          onClick={() => {
-            sessionStorage.removeItem(STORAGE_KEY);
-            setSession(null);
-          }}
-          className="rounded-xl border border-neutral-800 px-3 py-1.5 text-xs text-neutral-400 hover:text-white"
-        >
-          Salir
-        </button>
-      </header>
-
+    <PortalShell
+      session={session}
+      onLogout={() => {
+        sessionStorage.removeItem(STORAGE_KEY);
+        sessionStorage.removeItem('sunnix_portal_session');
+        setSession(null);
+      }}
+      searchValue={search}
+      onSearchChange={setSearch}
+      searchPlaceholder="Buscar mesa o sector..."
+      rightPanel={rightPanel}
+    >
       {error && (
-        <div className="mb-4 rounded-xl border border-red-800/60 bg-red-950/40 px-4 py-3 text-xs text-red-300">
+        <div className="mb-4 rounded-xl bg-[#C8232C]/20 px-4 py-3 text-xs text-red-300">
           {error}
         </div>
       )}
 
-      {/* Attention Calls */}
-      {attentions.length > 0 && (
-        <section className="mb-8">
-          <h2 className="mb-3 text-xs font-semibold uppercase tracking-[0.18em] text-amber-400">
-            Llamados de atención ({attentions.length})
-          </h2>
-          <div className="grid gap-3 sm:grid-cols-2">
-            {attentions.map((att) => (
-              <div
-                key={att.id}
-                className="rounded-2xl border border-amber-500/40 bg-[#141414] p-4"
-              >
-                <p className="text-lg font-bold text-[#D8B36A]">
-                  Mesa {att.tableSession.diningTable.number} te llama
-                </p>
-                <p className="mt-0.5 text-xs text-neutral-300">
-                  {att.reason || 'Solicitud de atención'}
-                </p>
-                <div className="mt-3 flex gap-2">
-                  {att.status === 'PENDING' && (
-                    <button
-                      disabled={busyId === att.id}
-                      onClick={() => updateAttention(att.id, 'ACKNOWLEDGED')}
-                      className="flex-1 rounded-xl bg-[#D8B36A] py-2 text-xs font-bold text-black"
-                    >
-                      Voy a la mesa
-                    </button>
-                  )}
-                  <button
-                    disabled={busyId === att.id}
-                    onClick={() => updateAttention(att.id, 'RESOLVED')}
-                    className="flex-1 rounded-xl border border-emerald-700/60 bg-emerald-950/30 py-2 text-xs font-semibold text-emerald-300"
-                  >
-                    Atendida
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* Requested Bills */}
-      {bills.filter((b) => b.status === 'BILL_REQUESTED' || b.status === 'BILL_PRESENTED').length > 0 && (
-        <section className="mb-8">
-          <h2 className="mb-3 text-xs font-semibold uppercase tracking-[0.18em] text-[#D8B36A]">
-            Cuentas solicitadas / pendientes de cobro
-          </h2>
-          <div className="grid gap-3 sm:grid-cols-2">
-            {bills
-              .filter(
-                (b) =>
-                  b.status === 'BILL_REQUESTED' || b.status === 'BILL_PRESENTED',
-              )
-              .map((b) => (
-                <div
-                  key={b.id}
-                  className="flex items-center justify-between rounded-2xl border border-neutral-800 bg-[#141414] p-4"
-                >
-                  <div>
-                    <p className="text-sm font-bold text-white">
-                      Mesa {b.tableSession.diningTable.number} ·{' '}
-                      {formatArs(b.totalCents)}
-                    </p>
-                    <p className="text-xs text-neutral-400">
-                      {BILL_STATUS_LABEL[b.status] ?? b.status}
-                    </p>
-                  </div>
-                  {b.status === 'BILL_REQUESTED' ? (
-                    <button
-                      disabled={busyId === b.id}
-                      onClick={() => presentBill(b.id)}
-                      className="rounded-xl bg-[#D8B36A] px-3 py-2 text-xs font-bold text-black"
-                    >
-                      Entregar cuenta
-                    </button>
-                  ) : (
-                    <Link
-                      href="/cashier"
-                      className="rounded-xl border border-[#D8B36A]/50 px-3 py-2 text-xs font-semibold text-[#D8B36A]"
-                    >
-                      Ir a cobro
-                    </Link>
-                  )}
-                </div>
-              ))}
-          </div>
-        </section>
-      )}
-
-      {/* Pending Acceptance Orders */}
-      <section className="mb-8">
-        <h2 className="mb-3 text-xs font-semibold uppercase tracking-[0.18em] text-[#D8B36A]">
-          Pedidos pendientes de aceptación ({pendingOrders.length})
-        </h2>
-        {pendingOrders.length === 0 ? (
-          <div className="rounded-2xl border border-neutral-800 bg-[#141414] p-5 text-xs text-neutral-400">
-            No hay pedidos pendientes de aprobación en este momento.
-          </div>
-        ) : (
-          <div className="space-y-4">
-            {pendingOrders.map((ord) => (
-              <div
-                key={ord.id}
-                className="rounded-2xl border border-[#D8B36A]/40 bg-[#141414] p-5"
-              >
-                <p className="text-xs font-semibold uppercase tracking-[0.15em] text-[#D8B36A]">
-                  NUEVO PEDIDO · AHORA
-                </p>
-                <h3 className="mt-1 text-2xl font-bold text-white">
-                  Mesa {ord.tableSession.diningTable.number}
-                </h3>
-                <p className="text-xs text-neutral-400">
-                  Pedido #{String(ord.orderNumber).padStart(6, '0')}
-                </p>
-
-                <ul className="my-4 space-y-1 border-y border-neutral-800 py-3 text-sm text-neutral-200">
-                  {ord.items.map((item) => (
-                    <li key={item.id}>
-                      {item.quantity} × {item.productNameSnapshot}
-                      {item.notes ? (
-                        <span className="text-xs text-neutral-400">
-                          {' '}
-                          ({item.notes})
-                        </span>
-                      ) : null}
-                    </li>
-                  ))}
-                </ul>
-
-                <div className="mb-4 flex items-center justify-between">
-                  <span className="text-sm text-neutral-400">Total</span>
-                  <span className="text-lg font-bold text-white">
-                    {formatArs(ord.subtotalCents)}
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <button
-                    disabled={busyId === ord.id}
-                    onClick={() => acceptOrder(ord.id)}
-                    className="rounded-xl bg-[#D8B36A] py-2.5 text-sm font-bold text-black disabled:opacity-50"
-                  >
-                    Aceptar
-                  </button>
-                  <button
-                    disabled={busyId === ord.id}
-                    onClick={() => rejectOrder(ord.id)}
-                    className="rounded-xl border border-neutral-700 py-2.5 text-sm font-semibold text-neutral-200 disabled:opacity-50"
-                  >
-                    Rechazar
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
-
-      {/* Ready / Picked-up Comandas */}
+      {/* Ready / Picked Comandas */}
       {readyOrPickedComandas.length > 0 && (
-        <section className="mb-8">
-          <h2 className="mb-3 text-xs font-semibold uppercase tracking-[0.18em] text-emerald-400">
-            Comandas listas para retirar / entregar ({readyOrPickedComandas.length})
+        <section className="mb-6">
+          <h2 className="mb-3 text-sm font-bold text-emerald-400">
+            Listo para retirar / entregar ({readyOrPickedComandas.length})
           </h2>
           <div className="grid gap-3 sm:grid-cols-2">
             {readyOrPickedComandas.map((c) => (
               <div
                 key={c.id}
-                className="flex items-center justify-between rounded-2xl border border-emerald-800/50 bg-[#141414] p-4"
+                className="flex items-center justify-between rounded-2xl border border-emerald-800/50 bg-[#18181C] p-4"
               >
                 <div>
-                  <p className="text-sm font-bold text-white">
+                  <p className="text-sm font-bold text-[#F5F2EB]">
                     Mesa {c.tableNumber} · {c.prepStation.name}
                   </p>
-                  <p className="text-xs text-neutral-400">
+                  <p className="text-xs text-[#9A989E]">
                     Comanda #{String(c.comandaNumber).padStart(3, '0')} ·{' '}
                     {COMANDA_STATUS_LABEL[c.status]}
                   </p>
@@ -480,7 +498,7 @@ export default function WaiterPortalPage() {
                   <button
                     disabled={busyId === c.id}
                     onClick={() => advanceComanda(c.id, 'PICKED_UP')}
-                    className="rounded-xl bg-[#D8B36A] px-3 py-2 text-xs font-bold text-black"
+                    className="rounded-xl bg-[#C8232C] px-3.5 py-2 text-xs font-bold text-white"
                   >
                     Retirar
                   </button>
@@ -488,7 +506,7 @@ export default function WaiterPortalPage() {
                   <button
                     disabled={busyId === c.id}
                     onClick={() => advanceComanda(c.id, 'DELIVERED')}
-                    className="rounded-xl bg-emerald-500 px-3 py-2 text-xs font-bold text-black"
+                    className="rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-bold text-black"
                   >
                     Entregado
                   </button>
@@ -499,60 +517,75 @@ export default function WaiterPortalPage() {
         </section>
       )}
 
-      {/* Salon Tables */}
+      {/* Tables Grid */}
       <section>
-        <h2 className="mb-3 text-xs font-semibold uppercase tracking-[0.18em] text-neutral-400">
-          Mesas del salón
-        </h2>
-        <div className="grid gap-3 sm:grid-cols-3">
-          {tables.map((t) => {
+        <div className="mb-4 flex items-center justify-between">
+          <h1 className="text-lg font-bold text-[#F5F2EB]">Mesas del salón</h1>
+          <span className="text-xs text-[#9A989E]">
+            {tables.filter((t) => t.sessions.length > 0).length} / {tables.length}{' '}
+            ocupadas
+          </span>
+        </div>
+
+        <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
+          {filteredTables.map((t) => {
             const activeSession = t.sessions[0];
             return (
               <div
                 key={t.id}
-                className={`rounded-2xl border p-4 ${
+                className={`rounded-2xl border p-4 transition-all ${
                   activeSession
-                    ? 'border-[#D8B36A]/50 bg-[#141414]'
-                    : 'border-neutral-800 bg-[#111111]'
+                    ? 'border-[#C8232C]/60 bg-[#18181C]'
+                    : 'border-[#27272E] bg-[#141417]'
                 }`}
               >
                 <div className="flex items-center justify-between">
-                  <span className="text-base font-bold text-white">
+                  <span className="text-base font-bold text-[#F5F2EB]">
                     Mesa {t.number}
                   </span>
                   <span
-                    className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
                       activeSession
-                        ? 'bg-[#D8B36A]/20 text-[#D8B36A]'
-                        : 'bg-neutral-800 text-neutral-400'
+                        ? 'bg-[#C8232C]/20 text-[#F87171]'
+                        : 'bg-[#212127] text-[#9A989E]'
                     }`}
                   >
                     {activeSession ? 'Ocupada' : 'Libre'}
                   </span>
                 </div>
-                <p className="mt-1 text-xs text-neutral-400">
+                <p className="mt-1 text-xs text-[#9A989E]">
                   {t.sector.name} · Cap. {t.capacity}
                 </p>
 
                 {activeSession ? (
-                  <div className="mt-3 flex items-center justify-between">
-                    <span className="text-xs font-semibold text-white">
-                      {formatArs(activeSession.bill?.totalCents ?? 0)}
-                    </span>
-                    <a
-                      href={`${MENU_BASE}/m/${t.qrCode}`}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="text-xs text-[#D8B36A] underline"
-                    >
-                      Ver QR
-                    </a>
+                  <div className="mt-4 space-y-2 border-t border-[#27272E] pt-3">
+                    {activeSession.sessionPin && (
+                      <div className="flex items-center justify-between rounded-lg bg-[#C89B54]/10 px-2.5 py-1 text-[11px]">
+                        <span className="text-[#9A989E]">PIN mesa</span>
+                        <span className="font-bold tracking-widest text-[#C89B54]">
+                          {activeSession.sessionPin}
+                        </span>
+                      </div>
+                    )}
+                    <div className="flex items-center justify-between">
+                      <span className="text-sm font-bold text-[#C89B54]">
+                        {formatArs(activeSession.bill?.totalCents ?? 0)}
+                      </span>
+                      <a
+                        href={`${MENU_BASE}/m/${t.qrCode}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="rounded-lg bg-[#212127] px-2.5 py-1 text-xs font-semibold text-[#F5F2EB] hover:bg-[#C8232C]"
+                      >
+                        Ver QR →
+                      </a>
+                    </div>
                   </div>
                 ) : (
                   <button
                     disabled={busyId === t.id}
                     onClick={() => openTable(t.id)}
-                    className="mt-3 w-full rounded-xl border border-[#D8B36A]/50 py-1.5 text-xs font-semibold text-[#D8B36A] hover:bg-[#D8B36A] hover:text-black disabled:opacity-50"
+                    className="mt-4 w-full rounded-xl bg-[#C8232C] py-2 text-xs font-bold text-white transition-colors hover:bg-[#DC2626] disabled:opacity-50"
                   >
                     Abrir mesa
                   </button>
@@ -562,6 +595,6 @@ export default function WaiterPortalPage() {
           })}
         </div>
       </section>
-    </main>
+    </PortalShell>
   );
 }

@@ -2,10 +2,8 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { PaymentMethod, SocketEvents } from '@sunnix/shared';
-import {
-  StaffLoginCard,
-  StaffSession,
-} from '@/components/StaffLoginCard';
+import { PortalShell } from '@/components/PortalShell';
+import { StaffLoginCard, StaffSession } from '@/components/StaffLoginCard';
 import {
   apiFetch,
   BILL_STATUS_LABEL,
@@ -41,6 +39,7 @@ export default function CashierPortalPage() {
   const [session, setSession] = useState<StaffSession | null>(null);
   const [bills, setBills] = useState<BillDetail[]>([]);
   const [selectedBillId, setSelectedBillId] = useState<string | null>(null);
+  const [search, setSearch] = useState('');
   const [cashAmount, setCashAmount] = useState('');
   const [cardAmount, setCardAmount] = useState('');
   const [transferAmount, setTransferAmount] = useState('');
@@ -51,7 +50,9 @@ export default function CashierPortalPage() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    const raw = sessionStorage.getItem(STORAGE_KEY);
+    const raw =
+      sessionStorage.getItem(STORAGE_KEY) ??
+      sessionStorage.getItem('sunnix_portal_session');
     if (raw) {
       try {
         setSession(JSON.parse(raw) as StaffSession);
@@ -100,8 +101,13 @@ export default function CashierPortalPage() {
     };
   }, [session, loadBills]);
 
+  const filteredBills = bills.filter(
+    (b) =>
+      !search.trim() ||
+      b.tableSession.diningTable.number.includes(search.trim()),
+  );
   const selectedBill =
-    bills.find((b) => b.id === selectedBillId) ?? bills[0] ?? null;
+    filteredBills.find((b) => b.id === selectedBillId) ?? filteredBills[0] ?? null;
 
   useEffect(() => {
     if (selectedBill) {
@@ -185,7 +191,7 @@ export default function CashierPortalPage() {
         body: JSON.stringify({ markNeedsCleaning }),
       });
       setFeedback(
-        `Mesa ${selectedBill.tableSession.diningTable.number} cerrada y liberada. Sesiones QR anteriores invalidadas.`,
+        `Mesa ${selectedBill.tableSession.diningTable.number} cerrada y liberada.`,
       );
       setSelectedBillId(null);
       await loadBills();
@@ -199,244 +205,234 @@ export default function CashierPortalPage() {
   if (!session) {
     return (
       <StaffLoginCard
-        title="05 · Caja y cobros"
+        title="05 · Caja y Cobros"
         defaultEmail="caja@argento.com"
         onAuthenticated={handleAuth}
       />
     );
   }
 
-  return (
-    <main className="mx-auto min-h-screen max-w-5xl px-5 py-6">
-      <header className="mb-6 flex items-center justify-between">
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[#D8B36A]">
-            05 · Caja y cobros
-          </p>
-          <h1 className="text-2xl font-bold text-white">
-            {session.user.fullName}
-          </h1>
-        </div>
-        <button
-          onClick={() => {
-            sessionStorage.removeItem(STORAGE_KEY);
-            setSession(null);
-          }}
-          className="rounded-xl border border-neutral-800 px-3 py-1.5 text-xs text-neutral-400 hover:text-white"
-        >
-          Salir
-        </button>
-      </header>
+  const invoicePanel = selectedBill ? (
+    <div className="rounded-3xl border border-[#27272E] bg-[#18181C] p-5">
+      <div className="flex items-center justify-between">
+        <h2 className="text-base font-bold text-[#F5F2EB]">
+          Cuenta · Mesa {selectedBill.tableSession.diningTable.number}
+        </h2>
+        <span className="rounded-full bg-[#C8232C]/20 px-2.5 py-0.5 text-[11px] font-semibold text-[#F87171]">
+          {BILL_STATUS_LABEL[selectedBill.status] ?? selectedBill.status}
+        </span>
+      </div>
 
+      {/* Dashed Payment Summary (matching Figma Invoice card) */}
+      <div className="mt-4 rounded-2xl border border-dashed border-[#27272E] bg-[#141417] p-4 text-sm">
+        <div className="flex justify-between text-xs text-[#9A989E]">
+          <span>Subtotal</span>
+          <span className="text-[#F5F2EB]">
+            {formatArs(selectedBill.subtotalCents)}
+          </span>
+        </div>
+        {selectedBill.discountCents > 0 && (
+          <div className="mt-1.5 flex justify-between text-xs text-[#9A989E]">
+            <span>Descuento</span>
+            <span className="text-emerald-400">
+              -{formatArs(selectedBill.discountCents)}
+            </span>
+          </div>
+        )}
+        <div className="mt-1.5 flex justify-between text-xs text-[#9A989E]">
+          <span>Ya cobrado</span>
+          <span className="text-[#F5F2EB]">
+            {formatArs(selectedBill.paidCents)}
+          </span>
+        </div>
+        <div className="mt-3 flex justify-between border-t border-[#27272E] pt-3 text-base font-bold">
+          <span className="text-[#F5F2EB]">Total a cobrar</span>
+          <span className="text-[#C89B54]">
+            {formatArs(selectedBill.totalCents)}
+          </span>
+        </div>
+      </div>
+
+      {/* Equal Split Calculator */}
+      <div className="mt-4 flex items-center justify-between rounded-xl bg-[#141417] px-3.5 py-2.5 text-xs">
+        <div className="flex items-center gap-2 text-[#9A989E]">
+          <span>Dividir en</span>
+          <input
+            type="number"
+            min={1}
+            max={30}
+            value={splitCount}
+            onChange={(e) =>
+              setSplitCount(Math.max(1, Number(e.target.value) || 1))
+            }
+            className="w-12 rounded-lg border border-[#27272E] bg-[#0E0E10] py-1 text-center text-white"
+          />
+        </div>
+        <span className="font-bold text-[#C89B54]">
+          {formatArs(Math.ceil(selectedBill.totalCents / splitCount))} c/u
+        </span>
+      </div>
+
+      {/* Payment Methods Grid */}
+      {remainingCents > 0 && (
+        <div className="mt-4 space-y-2.5">
+          <p className="text-xs font-semibold text-[#9A989E]">
+            Medios de pago (combinables)
+          </p>
+          {[
+            { label: 'Efectivo', val: cashAmount, set: setCashAmount },
+            { label: 'Tarjeta / Posnet', val: cardAmount, set: setCardAmount },
+            { label: 'Transferencia', val: transferAmount, set: setTransferAmount },
+            { label: 'Billetera virtual', val: walletAmount, set: setWalletAmount },
+          ].map((field) => (
+            <div key={field.label} className="flex items-center justify-between gap-3">
+              <label className="text-xs text-[#F5F2EB]">{field.label}</label>
+              <input
+                type="number"
+                min={0}
+                placeholder="0"
+                value={field.val}
+                onChange={(e) => field.set(e.target.value)}
+                className="w-32 rounded-xl border border-[#27272E] bg-[#0E0E10] px-3 py-1.5 text-right text-xs text-white focus:border-[#C8232C] focus:outline-none"
+              />
+            </div>
+          ))}
+
+          <div className="flex justify-between pt-2 text-xs">
+            <span className="text-[#9A989E]">Saldo restante</span>
+            <span
+              className={`font-bold ${
+                projectedRemaining === 0 ? 'text-emerald-400' : 'text-[#F87171]'
+              }`}
+            >
+              {formatArs(projectedRemaining)}
+            </span>
+          </div>
+
+          <button
+            disabled={busy || incomingCents <= 0}
+            onClick={submitPayments}
+            className="mt-2 w-full rounded-xl bg-gradient-to-r from-[#D92B2B] to-[#B91C1C] py-3 text-sm font-bold text-white shadow-lg shadow-[#C8232C]/25 disabled:opacity-50"
+          >
+            Registrar cobro
+          </button>
+        </div>
+      )}
+
+      {/* Recorded Payments */}
+      {selectedBill.payments.length > 0 && (
+        <div className="mt-4 border-t border-[#27272E] pt-3">
+          <p className="mb-1.5 text-[11px] font-semibold text-[#9A989E]">
+            Pagos registrados
+          </p>
+          <ul className="space-y-1 text-xs">
+            {selectedBill.payments.map((p) => (
+              <li key={p.id} className="flex justify-between text-[#9A989E]">
+                <span>{PAYMENT_METHOD_LABEL[p.method] ?? p.method}</span>
+                <span className="font-semibold text-[#F5F2EB]">
+                  {formatArs(p.amountCents)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {/* Close & Release */}
+      {remainingCents === 0 && (
+        <div className="mt-5 space-y-2 border-t border-[#27272E] pt-4">
+          <button
+            disabled={busy}
+            onClick={() => closeAndRelease(false)}
+            className="w-full rounded-xl bg-emerald-500 py-2.5 text-xs font-bold text-black disabled:opacity-50"
+          >
+            Cerrar y liberar mesa
+          </button>
+          <button
+            disabled={busy}
+            onClick={() => closeAndRelease(true)}
+            className="w-full rounded-xl border border-[#27272E] py-2 text-xs font-semibold text-[#9A989E] hover:text-white"
+          >
+            Cerrar (Pendiente de limpieza)
+          </button>
+        </div>
+      )}
+    </div>
+  ) : null;
+
+  return (
+    <PortalShell
+      session={session}
+      onLogout={() => {
+        sessionStorage.removeItem(STORAGE_KEY);
+        sessionStorage.removeItem('sunnix_portal_session');
+        setSession(null);
+      }}
+      searchValue={search}
+      onSearchChange={setSearch}
+      searchPlaceholder="Buscar cuenta por número de mesa..."
+      rightPanel={invoicePanel}
+    >
       {feedback && (
-        <div className="mb-4 rounded-xl border border-emerald-800/60 bg-emerald-950/40 px-4 py-3 text-xs text-emerald-300">
+        <div className="mb-4 rounded-xl bg-emerald-950/60 px-4 py-3 text-xs text-emerald-300">
           {feedback}
         </div>
       )}
       {error && (
-        <div className="mb-4 rounded-xl border border-red-800/60 bg-red-950/40 px-4 py-3 text-xs text-red-300">
+        <div className="mb-4 rounded-xl bg-[#C8232C]/20 px-4 py-3 text-xs text-red-300">
           {error}
         </div>
       )}
 
-      {bills.length === 0 ? (
-        <div className="rounded-2xl border border-neutral-800 bg-[#141414] p-6 text-sm text-neutral-400">
+      <div className="mb-4 flex items-center justify-between">
+        <h1 className="text-lg font-bold text-[#F5F2EB]">
+          Cuentas activas ({filteredBills.length})
+        </h1>
+      </div>
+
+      {filteredBills.length === 0 ? (
+        <div className="rounded-2xl border border-[#27272E] bg-[#18181C] p-6 text-sm text-[#9A989E]">
           No hay cuentas abiertas en este momento.
         </div>
       ) : (
-        <div className="grid gap-6 lg:grid-cols-12">
-          {/* Active Bills List */}
-          <section className="space-y-2.5 lg:col-span-5">
-            <h2 className="text-xs font-semibold uppercase tracking-[0.18em] text-neutral-400">
-              Cuentas activas ({bills.length})
-            </h2>
-            {bills.map((b) => {
-              const active = selectedBill?.id === b.id;
-              return (
-                <button
-                  key={b.id}
-                  onClick={() => setSelectedBillId(b.id)}
-                  className={`w-full rounded-2xl border p-4 text-left transition-colors ${
-                    active
-                      ? 'border-[#D8B36A] bg-[#141414]'
-                      : 'border-neutral-800 bg-[#111111] hover:border-neutral-700'
-                  }`}
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="text-base font-bold text-white">
-                      Mesa {b.tableSession.diningTable.number}
-                    </span>
-                    <span className="rounded-full bg-[#D8B36A]/20 px-2.5 py-0.5 text-[11px] font-semibold text-[#D8B36A]">
-                      {BILL_STATUS_LABEL[b.status] ?? b.status}
-                    </span>
-                  </div>
-                  <div className="mt-2 flex items-center justify-between text-xs text-neutral-400">
-                    <span>Total: {formatArs(b.totalCents)}</span>
-                    <span>
-                      Saldo:{' '}
-                      <strong className="text-white">
-                        {formatArs(Math.max(0, b.totalCents - b.paidCents))}
-                      </strong>
-                    </span>
-                  </div>
-                </button>
-              );
-            })}
-          </section>
-
-          {/* Payment Registration Panel */}
-          {selectedBill && (
-            <section className="rounded-2xl border border-neutral-800 bg-[#141414] p-6 lg:col-span-7">
-              <div className="flex items-start justify-between border-b border-neutral-800 pb-4">
-                <div>
-                  <h2 className="text-lg font-bold text-white">
-                    Registro de cobro
-                  </h2>
-                  <p className="mt-1 text-xs text-neutral-400">
-                    Total de la cuenta
-                  </p>
-                  <p className="text-3xl font-bold text-white">
-                    {formatArs(selectedBill.totalCents)}
-                  </p>
+        <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
+          {filteredBills.map((b) => {
+            const active = selectedBill?.id === b.id;
+            return (
+              <button
+                key={b.id}
+                onClick={() => setSelectedBillId(b.id)}
+                className={`rounded-2xl border p-4 text-left transition-all ${
+                  active
+                    ? 'border-[#C8232C] bg-[#18181C] shadow-lg shadow-[#C8232C]/10'
+                    : 'border-[#27272E] bg-[#141417] hover:border-[#3A3A44]'
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-base font-bold text-[#F5F2EB]">
+                    Mesa {b.tableSession.diningTable.number}
+                  </span>
+                  <span className="rounded-full bg-[#C8232C]/15 px-2.5 py-0.5 text-[10px] font-semibold text-[#F87171]">
+                    {BILL_STATUS_LABEL[b.status] ?? b.status}
+                  </span>
                 </div>
-                <span className="text-sm font-semibold text-neutral-300">
-                  Mesa {selectedBill.tableSession.diningTable.number}
-                </span>
-              </div>
-
-              {/* Equal Split Helper */}
-              <div className="mt-4 flex items-center justify-between rounded-xl border border-neutral-800 bg-neutral-900/50 px-4 py-3">
-                <div className="flex items-center gap-2 text-xs text-neutral-300">
-                  <span>Dividir en partes iguales:</span>
-                  <input
-                    type="number"
-                    min={1}
-                    max={30}
-                    value={splitCount}
-                    onChange={(e) =>
-                      setSplitCount(Math.max(1, Number(e.target.value) || 1))
-                    }
-                    className="w-14 rounded-lg border border-neutral-700 bg-[#0A0A0A] px-2 py-1 text-center text-xs text-white"
-                  />
-                  <span>comensales</span>
+                <p className="mt-1 text-xs text-[#9A989E]">
+                  {b.tableSession.guestCount} comensales ·{' '}
+                  {b.tableSession.assignedWaiter?.fullName ?? 'Mozo'}
+                </p>
+                <div className="mt-4 flex items-center justify-between border-t border-[#27272E] pt-3 text-xs">
+                  <span className="font-bold text-[#C89B54]">
+                    {formatArs(b.totalCents)}
+                  </span>
+                  <span className="text-[#9A989E]">
+                    Saldo: {formatArs(Math.max(0, b.totalCents - b.paidCents))}
+                  </span>
                 </div>
-                <span className="text-sm font-bold text-[#D8B36A]">
-                  {formatArs(Math.ceil(selectedBill.totalCents / splitCount))} c/u
-                </span>
-              </div>
-
-              {/* Combined Payment Inputs */}
-              {remainingCents > 0 && (
-                <div className="mt-5 space-y-3">
-                  {[
-                    { label: 'Efectivo', val: cashAmount, set: setCashAmount },
-                    { label: 'Tarjeta / Posnet', val: cardAmount, set: setCardAmount },
-                    { label: 'Transferencia', val: transferAmount, set: setTransferAmount },
-                    { label: 'Billetera virtual', val: walletAmount, set: setWalletAmount },
-                  ].map((field) => (
-                    <div
-                      key={field.label}
-                      className="flex items-center justify-between gap-4"
-                    >
-                      <label className="text-sm text-neutral-200">
-                        {field.label}
-                      </label>
-                      <input
-                        type="number"
-                        min={0}
-                        placeholder="0"
-                        value={field.val}
-                        onChange={(e) => field.set(e.target.value)}
-                        className="w-40 rounded-full border border-neutral-700 bg-[#0A0A0A] px-4 py-2 text-right text-sm text-white"
-                      />
-                    </div>
-                  ))}
-
-                  <div className="mt-4 space-y-1 border-t border-neutral-800 pt-3 text-sm">
-                    <div className="flex justify-between">
-                      <span className="text-neutral-400">Ya cobrado</span>
-                      <span className="font-semibold text-white">
-                        {formatArs(selectedBill.paidCents)}
-                      </span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-neutral-400">A registrar ahora</span>
-                      <span className="font-semibold text-white">
-                        {formatArs(incomingCents)}
-                      </span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-neutral-400">Saldo pendiente</span>
-                      <span
-                        className={`font-bold ${
-                          projectedRemaining === 0
-                            ? 'text-emerald-400'
-                            : 'text-amber-400'
-                        }`}
-                      >
-                        {formatArs(projectedRemaining)}
-                      </span>
-                    </div>
-                  </div>
-
-                  <button
-                    disabled={busy || incomingCents <= 0}
-                    onClick={submitPayments}
-                    className="mt-3 w-full rounded-xl bg-[#D8B36A] py-3 text-sm font-bold text-black disabled:opacity-50"
-                  >
-                    Registrar cobro
-                  </button>
-                </div>
-              )}
-
-              {/* Recorded Payments List */}
-              {selectedBill.payments.length > 0 && (
-                <div className="mt-5 border-t border-neutral-800 pt-4">
-                  <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-neutral-400">
-                    Pagos registrados
-                  </p>
-                  <ul className="space-y-1 text-xs text-neutral-300">
-                    {selectedBill.payments.map((p) => (
-                      <li key={p.id} className="flex justify-between">
-                        <span>{PAYMENT_METHOD_LABEL[p.method] ?? p.method}</span>
-                        <span className="font-semibold text-white">
-                          {formatArs(p.amountCents)}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-
-              {/* Close & Release Table (RN-016, RN-017, RN-018) */}
-              {remainingCents === 0 && (
-                <div className="mt-6 space-y-2 border-t border-neutral-800 pt-4">
-                  <p className="text-xs font-medium text-emerald-400">
-                    Cuenta cobrada en su totalidad. Confirmá la liberación cuando
-                    los comensales se retiren.
-                  </p>
-                  <div className="grid grid-cols-2 gap-3">
-                    <button
-                      disabled={busy}
-                      onClick={() => closeAndRelease(false)}
-                      className="rounded-xl bg-emerald-500 py-2.5 text-xs font-bold text-black disabled:opacity-50"
-                    >
-                      Cerrar y liberar mesa
-                    </button>
-                    <button
-                      disabled={busy}
-                      onClick={() => closeAndRelease(true)}
-                      className="rounded-xl border border-neutral-700 py-2.5 text-xs font-semibold text-neutral-200 disabled:opacity-50"
-                    >
-                      Cerrar (Pend. limpieza)
-                    </button>
-                  </div>
-                </div>
-              )}
-            </section>
-          )}
+              </button>
+            );
+          })}
         </div>
       )}
-    </main>
+    </PortalShell>
   );
 }

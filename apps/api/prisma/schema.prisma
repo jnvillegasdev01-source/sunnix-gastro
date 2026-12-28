@@ -111,6 +111,7 @@ model Organization {
   payments          Payment[]
   slaAlertConfigs   SlaAlertConfig[]
   auditLogs         AuditLog[]
+  pushSubscriptions PushSubscription[]
 
   @@map("organizations")
 }
@@ -143,6 +144,7 @@ model Branch {
   payments          Payment[]
   slaAlertConfigs   SlaAlertConfig[]
   auditLogs         AuditLog[]
+  pushSubscriptions PushSubscription[]
 
   @@unique([organizationId, slug])
   @@index([organizationId])
@@ -171,6 +173,7 @@ model StaffUser {
   attentionHandled  AttentionRequest[] @relation("AttentionAssignedWaiter")
   paymentsRecorded  Payment[]          @relation("PaymentRecordedBy")
   auditLogs         AuditLog[]
+  pushSubscriptions PushSubscription[]
 
   @@index([organizationId, branchId])
   @@map("staff_users")
@@ -537,4 +540,24 @@ model AuditLog {
   @@index([organizationId, branchId, entityType, entityId])
   @@index([occurredAt])
   @@map("audit_logs")
+}
+
+model PushSubscription {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @db.Uuid
+  branchId       String?  @db.Uuid
+  staffUserId    String   @db.Uuid
+  endpoint       String   @unique
+  p256dh         String
+  auth           String
+  userAgent      String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  branch       Branch?      @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  staffUser    StaffUser    @relation(fields: [staffUserId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, staffUserId])
+  @@map("push_subscriptions")
 }

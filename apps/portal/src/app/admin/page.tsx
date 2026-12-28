@@ -2,10 +2,68 @@
 
 import { FormEvent, useCallback, useEffect, useState } from 'react';
 import {
-  StaffLoginCard,
-  StaffSession,
-} from '@/components/StaffLoginCard';
-import { apiFetch, formatArs, MENU_BASE, PAYMENT_METHOD_LABEL } from '@/lib/api';
+  BarChart3,
+  Clock,
+  Copy,
+  CreditCard,
+  DollarSign,
+  ExternalLink,
+  Pencil,
+  Plus,
+  Printer,
+  QrCode,
+  Receipt,
+  Settings2,
+  Timer,
+  TrendingUp,
+  UserPlus,
+  Users,
+  UtensilsCrossed,
+} from 'lucide-react';
+import { QRCodeSVG } from 'qrcode.react';
+import {
+  Bar,
+  BarChart,
+  Cell,
+  Pie,
+  PieChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import { toast } from 'sonner';
+import { PortalShell } from '@/components/PortalShell';
+import { StaffLoginCard, StaffSession } from '@/components/StaffLoginCard';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card } from '@/components/ui/card';
+import { Dialog } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Switch } from '@/components/ui/switch';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
+import { TabsList, TabsTrigger } from '@/components/ui/tabs';
+import {
+  apiFetch,
+  formatArs,
+  MENU_BASE,
+  PAYMENT_METHOD_LABEL,
+} from '@/lib/api';
+
+interface ProductItem {
+  id: string;
+  name: string;
+  priceCents: number;
+  isAvailable: boolean;
+  prepStation: { id: string; name: string };
+}
 
 interface AdminBootstrap {
   branch: { id: string; name: string };
@@ -21,13 +79,7 @@ interface AdminBootstrap {
   categories: Array<{
     id: string;
     name: string;
-    products: Array<{
-      id: string;
-      name: string;
-      priceCents: number;
-      isAvailable: boolean;
-      prepStation: { id: string; name: string };
-    }>;
+    products: ProductItem[];
   }>;
   staff: Array<{
     id: string;
@@ -57,32 +109,67 @@ interface ReportsDashboard {
   occupancyPercentage: number;
   paymentBreakdown: Array<{ method: string; amountCents: number }>;
   topProducts: Array<{ name: string; quantity: number; revenueCents: number }>;
+  hourlySales?: Array<{ hour: string; salesCents: number }>;
 }
 
 const STORAGE_KEY = 'sunnix_admin_session';
 
+const SAMPLE_HOURLY_SALES = [
+  { hour: '12 h', sales: 180000 },
+  { hour: '13 h', sales: 350000 },
+  { hour: '14 h', sales: 220000 },
+  { hour: '15 h', sales: 95000 },
+  { hour: '20 h', sales: 280000 },
+  { hour: '21 h', sales: 450000 },
+  { hour: '22 h', sales: 615000 },
+  { hour: '23 h', sales: 295000 },
+];
+
+const SAMPLE_PAYMENTS = [
+  { name: 'Tarjetas', value: 50, color: '#C8232C' },
+  { name: 'Efectivo', value: 25, color: '#C89B54' },
+  { name: 'Transferencias', value: 20, color: '#10B981' },
+  { name: 'Billeteras', value: 5, color: '#3B82F6' },
+];
+
+const PIE_COLORS = ['#C8232C', '#C89B54', '#10B981', '#3B82F6', '#8B5CF6'];
+
 export default function AdminPortalPage() {
   const [session, setSession] = useState<StaffSession | null>(null);
-  const [tab, setTab] = useState<'dashboard' | 'menu' | 'tables' | 'sla'>(
+  const [tab, setTab] = useState<'dashboard' | 'menu' | 'tables' | 'staff' | 'sla'>(
     'dashboard',
   );
   const [bootstrap, setBootstrap] = useState<AdminBootstrap | null>(null);
   const [dashboard, setDashboard] = useState<ReportsDashboard | null>(null);
-  const [feedback, setFeedback] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [search, setSearch] = useState('');
 
-  // New Product form
+  // Dialogs
+  const [productDialogOpen, setProductDialogOpen] = useState(false);
+  const [editingProduct, setEditingProduct] = useState<ProductItem | null>(null);
+  const [editPriceArs, setEditPriceArs] = useState('');
+  const [tableDialogOpen, setTableDialogOpen] = useState(false);
+  const [qrPreviewTable, setQrPreviewTable] = useState<{
+    number: string;
+    qrCode: string;
+    sector: { name: string };
+  } | null>(null);
+  const [staffDialogOpen, setStaffDialogOpen] = useState(false);
+
+  // Forms
+  const [staffFullName, setStaffFullName] = useState('');
+  const [staffEmail, setStaffEmail] = useState('');
+  const [staffPassword, setStaffPassword] = useState('');
+  const [staffRole, setStaffRole] = useState('WAITER');
+  const [staffKdsPin, setStaffKdsPin] = useState('');
   const [prodName, setProdName] = useState('');
   const [prodPrice, setProdPrice] = useState('');
   const [prodCategoryId, setProdCategoryId] = useState('');
   const [prodStationId, setProdStationId] = useState('');
 
-  // New Table form
   const [tableNumber, setTableNumber] = useState('');
   const [tableCapacity, setTableCapacity] = useState('4');
   const [tableSectorId, setTableSectorId] = useState('');
 
-  // SLA form
   const [slaForm, setSlaForm] = useState({
     orderAcceptMaxSec: 180,
     kitchenPrepMaxSec: 1500,
@@ -94,7 +181,9 @@ export default function AdminPortalPage() {
   });
 
   useEffect(() => {
-    const raw = sessionStorage.getItem(STORAGE_KEY);
+    const raw =
+      sessionStorage.getItem(STORAGE_KEY) ??
+      sessionStorage.getItem('sunnix_portal_session');
     if (raw) {
       try {
         setSession(JSON.parse(raw) as StaffSession);
@@ -122,21 +211,12 @@ export default function AdminPortalPage() {
       ]);
       setBootstrap(b);
       setDashboard(d);
-      if (b.categories[0] && !prodCategoryId) {
-        setProdCategoryId(b.categories[0].id);
-      }
-      if (b.stations[0] && !prodStationId) {
-        setProdStationId(b.stations[0].id);
-      }
-      if (b.sectors[0] && !tableSectorId) {
-        setTableSectorId(b.sectors[0].id);
-      }
-      if (b.slaConfig) {
-        setSlaForm(b.slaConfig);
-      }
-      setError(null);
+      if (b.categories[0] && !prodCategoryId) setProdCategoryId(b.categories[0].id);
+      if (b.stations[0] && !prodStationId) setProdStationId(b.stations[0].id);
+      if (b.sectors[0] && !tableSectorId) setTableSectorId(b.sectors[0].id);
+      if (b.slaConfig) setSlaForm(b.slaConfig);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Error al cargar panel');
+      toast.error(err instanceof Error ? err.message : 'Error al cargar panel');
     }
   }, [session, prodCategoryId, prodStationId, tableSectorId]);
 
@@ -147,8 +227,6 @@ export default function AdminPortalPage() {
   const handleCreateProduct = async (e: FormEvent) => {
     e.preventDefault();
     if (!session) return;
-    setFeedback(null);
-    setError(null);
     try {
       await apiFetch('/admin/products', {
         method: 'POST',
@@ -163,18 +241,53 @@ export default function AdminPortalPage() {
       });
       setProdName('');
       setProdPrice('');
-      setFeedback('Producto agregado a la carta.');
+      setProductDialogOpen(false);
+      toast.success('Producto agregado a la carta');
       await loadAll();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Error al crear producto');
+      toast.error(err instanceof Error ? err.message : 'Error al crear producto');
+    }
+  };
+
+  const handleUpdatePrice = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!session || !editingProduct) return;
+    try {
+      await apiFetch(`/admin/products/${editingProduct.id}`, {
+        method: 'PATCH',
+        token: session.accessToken,
+        body: JSON.stringify({
+          priceCents: Math.round(Number(editPriceArs) * 100),
+        }),
+      });
+      setEditingProduct(null);
+      toast.success('Precio actualizado (pedidos previos conservan su precio)');
+      await loadAll();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Error al actualizar precio');
+    }
+  };
+
+  const toggleAvailability = async (product: ProductItem, next: boolean) => {
+    if (!session) return;
+    try {
+      await apiFetch(`/catalog/products/${product.id}/availability`, {
+        method: 'PATCH',
+        token: session.accessToken,
+        body: JSON.stringify({ isAvailable: next }),
+      });
+      toast.success(
+        `${product.name}: ${next ? 'Disponible en carta' : 'Marcado como agotado'}`,
+      );
+      await loadAll();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Error al cambiar stock');
     }
   };
 
   const handleCreateTable = async (e: FormEvent) => {
     e.preventDefault();
     if (!session) return;
-    setFeedback(null);
-    setError(null);
     try {
       await apiFetch('/admin/tables', {
         method: 'POST',
@@ -186,28 +299,54 @@ export default function AdminPortalPage() {
         }),
       });
       setTableNumber('');
-      setFeedback('Mesa creada con código QR único.');
+      setTableDialogOpen(false);
+      toast.success('Mesa creada con código QR único');
       await loadAll();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Error al crear mesa');
+      toast.error(err instanceof Error ? err.message : 'Error al crear mesa');
     }
   };
 
   const handleSaveSla = async (e: FormEvent) => {
     e.preventDefault();
     if (!session) return;
-    setFeedback(null);
-    setError(null);
     try {
       await apiFetch('/admin/sla-config', {
         method: 'PATCH',
         token: session.accessToken,
         body: JSON.stringify(slaForm),
       });
-      setFeedback('Umbrales de alertas SLA actualizados.');
+      toast.success('Umbrales de alertas SLA guardados');
       await loadAll();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Error al guardar alertas');
+      toast.error(err instanceof Error ? err.message : 'Error al guardar alertas');
+    }
+  };
+
+  const handleCreateStaff = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!session) return;
+    try {
+      await apiFetch('/admin/staff', {
+        method: 'POST',
+        token: session.accessToken,
+        body: JSON.stringify({
+          fullName: staffFullName,
+          email: staffEmail,
+          password: staffPassword,
+          role: staffRole,
+          ...(staffKdsPin.trim() ? { kdsPin: staffKdsPin.trim() } : {}),
+        }),
+      });
+      setStaffFullName('');
+      setStaffEmail('');
+      setStaffPassword('');
+      setStaffKdsPin('');
+      setStaffDialogOpen(false);
+      toast.success('Usuario creado correctamente');
+      await loadAll();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Error al crear usuario');
     }
   };
 
@@ -221,351 +360,738 @@ export default function AdminPortalPage() {
     );
   }
 
+  const allFlatProducts =
+    bootstrap?.categories.flatMap((c) =>
+      c.products.map((p) => ({ ...p, categoryName: c.name })),
+    ) ?? [];
+  const filteredProducts = allFlatProducts.filter(
+    (p) =>
+      !search.trim() ||
+      p.name.toLowerCase().includes(search.toLowerCase()) ||
+      p.categoryName.toLowerCase().includes(search.toLowerCase()),
+  );
+
+  const hasLiveHourly = (dashboard?.hourlySales?.length ?? 0) > 0;
+  const hourlyData = hasLiveHourly
+    ? dashboard!.hourlySales!.map((h) => ({
+        hour: h.hour,
+        sales: Math.round(h.salesCents / 100),
+      }))
+    : SAMPLE_HOURLY_SALES;
+
+  const hasLivePayments = (dashboard?.paymentBreakdown.length ?? 0) > 0;
+  const pieData = hasLivePayments
+    ? dashboard!.paymentBreakdown.map((p, idx) => ({
+        name: PAYMENT_METHOD_LABEL[p.method] ?? p.method,
+        value: Math.round(p.amountCents / 100),
+        color: PIE_COLORS[idx % PIE_COLORS.length],
+      }))
+    : SAMPLE_PAYMENTS;
+
   return (
-    <main className="mx-auto min-h-screen max-w-6xl px-5 py-6">
-      <header className="mb-6 flex flex-wrap items-center justify-between gap-4">
+    <PortalShell
+      session={session}
+      onLogout={() => {
+        sessionStorage.removeItem(STORAGE_KEY);
+        sessionStorage.removeItem('sunnix_portal_session');
+        setSession(null);
+      }}
+      searchValue={search}
+      onSearchChange={setSearch}
+      searchPlaceholder="Buscar en carta o mesas..."
+    >
+      {/* Header + Shadcn Tabs */}
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[#D8B36A]">
-            07 · Administración · {bootstrap?.branch.name ?? 'ARGENTO'}
-          </p>
-          <h1 className="text-2xl font-bold text-white">
-            Panel Gerencial y Configuración
+          <h1 className="text-xl font-bold text-[#F5F2EB]">
+            {bootstrap?.branch.name ?? 'ARGENTO · Casa Central'}
           </h1>
+          <p className="mt-0.5 text-xs text-[#9A989E]">
+            Panel gerencial, carta digital, mesas QR y alertas SLA
+          </p>
         </div>
-        <button
-          onClick={() => {
-            sessionStorage.removeItem(STORAGE_KEY);
-            setSession(null);
-          }}
-          className="rounded-xl border border-neutral-800 px-3 py-1.5 text-xs text-neutral-400 hover:text-white"
-        >
-          Salir
-        </button>
-      </header>
 
-      <nav className="mb-6 flex flex-wrap gap-2">
-        {[
-          { key: 'dashboard', label: 'Resumen comercial' },
-          { key: 'menu', label: 'Carta y precios' },
-          { key: 'tables', label: 'Mesas y QR' },
-          { key: 'sla', label: 'Alertas SLA' },
-        ].map((item) => (
-          <button
-            key={item.key}
-            onClick={() => setTab(item.key as typeof tab)}
-            className={`rounded-xl px-4 py-2 text-xs font-semibold ${
-              tab === item.key
-                ? 'bg-[#D8B36A] text-black'
-                : 'border border-neutral-800 bg-[#141414] text-neutral-300'
-            }`}
+        <TabsList>
+          <TabsTrigger
+            active={tab === 'dashboard'}
+            onClick={() => setTab('dashboard')}
           >
-            {item.label}
-          </button>
-        ))}
-      </nav>
+            <BarChart3 className="h-3.5 w-3.5" />
+            Resumen
+          </TabsTrigger>
+          <TabsTrigger active={tab === 'menu'} onClick={() => setTab('menu')}>
+            <UtensilsCrossed className="h-3.5 w-3.5" />
+            Carta ({allFlatProducts.length})
+          </TabsTrigger>
+          <TabsTrigger
+            active={tab === 'tables'}
+            onClick={() => setTab('tables')}
+          >
+            <QrCode className="h-3.5 w-3.5" />
+            Mesas ({bootstrap?.tables.length ?? 0})
+          </TabsTrigger>
+          <TabsTrigger active={tab === 'staff'} onClick={() => setTab('staff')}>
+            <Users className="h-3.5 w-3.5" />
+            Personal ({bootstrap?.staff.length ?? 0})
+          </TabsTrigger>
+          <TabsTrigger active={tab === 'sla'} onClick={() => setTab('sla')}>
+            <Settings2 className="h-3.5 w-3.5" />
+            Alertas SLA
+          </TabsTrigger>
+        </TabsList>
+      </div>
 
-      {feedback && (
-        <div className="mb-4 rounded-xl border border-emerald-800/60 bg-emerald-950/40 px-4 py-3 text-xs text-emerald-300">
-          {feedback}
-        </div>
-      )}
-      {error && (
-        <div className="mb-4 rounded-xl border border-red-800/60 bg-red-950/40 px-4 py-3 text-xs text-red-300">
-          {error}
-        </div>
-      )}
-
+      {/* TAB 1: DASHBOARD COMERCIAL */}
       {tab === 'dashboard' && dashboard && (
         <div className="space-y-6">
-          <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {/* 8 KPI Cards with lucide icons */}
+          <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
             {[
-              { label: 'Ventas del día', value: formatArs(dashboard.salesTodayCents) },
-              { label: 'Total cobrado', value: formatArs(dashboard.collectedTodayCents) },
+              {
+                label: 'Ventas del día',
+                value: formatArs(dashboard.salesTodayCents),
+                icon: DollarSign,
+                highlight: true,
+              },
+              {
+                label: 'Total cobrado',
+                value: formatArs(dashboard.collectedTodayCents),
+                icon: CreditCard,
+              },
               {
                 label: 'Pendiente de cobro',
                 value: formatArs(dashboard.pendingCollectionCents),
+                icon: Receipt,
               },
-              { label: 'Comensales atendidos', value: String(dashboard.guestsServedToday) },
               {
-                label: 'Ticket promedio por mesa',
+                label: 'Comensales atendidos',
+                value: String(dashboard.guestsServedToday),
+                icon: Users,
+              },
+              {
+                label: 'Ticket promedio',
                 value: formatArs(dashboard.averageTicketCents),
+                icon: TrendingUp,
               },
               {
                 label: 'Preparación promedio',
                 value: `${dashboard.averagePrepMinutes} min`,
+                icon: Timer,
               },
               {
-                label: 'Pedidos mediante QR',
+                label: 'Pedidos por QR',
                 value: `${dashboard.qrOrderPercentage}%`,
+                icon: QrCode,
               },
               {
                 label: 'Ocupación actual',
                 value: `${dashboard.occupancyPercentage}%`,
+                icon: Clock,
               },
-            ].map((kpi) => (
-              <div
-                key={kpi.label}
-                className="rounded-2xl border border-neutral-800 bg-[#141414] p-4"
-              >
-                <p className="text-xs text-neutral-400">{kpi.label}</p>
-                <p className="mt-1.5 text-2xl font-bold text-white">
-                  {kpi.value}
-                </p>
-              </div>
-            ))}
+            ].map((kpi) => {
+              const Icon = kpi.icon;
+              return (
+                <Card
+                  key={kpi.label}
+                  className={
+                    kpi.highlight
+                      ? 'border-[#C8232C]/60 bg-gradient-to-br from-[#C8232C]/15 to-[#18181C] p-5'
+                      : 'p-5'
+                  }
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-medium text-[#9A989E]">
+                      {kpi.label}
+                    </span>
+                    <div
+                      className={`flex h-8 w-8 items-center justify-center rounded-lg ${
+                        kpi.highlight
+                          ? 'bg-[#C8232C] text-white'
+                          : 'bg-[#212127] text-[#C89B54]'
+                      }`}
+                    >
+                      <Icon className="h-4 w-4" />
+                    </div>
+                  </div>
+                  <p className="mt-3 text-2xl font-bold text-[#F5F2EB]">
+                    {kpi.value}
+                  </p>
+                </Card>
+              );
+            })}
           </section>
 
-          <div className="grid gap-6 md:grid-cols-2">
-            <section className="rounded-2xl border border-neutral-800 bg-[#141414] p-5">
-              <h2 className="text-sm font-bold text-white">
-                Cobros por medio de pago
-              </h2>
-              {dashboard.paymentBreakdown.length === 0 ? (
-                <p className="mt-3 text-xs text-neutral-400">
-                  Sin cobros registrados hoy.
-                </p>
-              ) : (
-                <ul className="mt-3 space-y-2 text-sm">
-                  {dashboard.paymentBreakdown.map((p) => (
-                    <li key={p.method} className="flex justify-between">
-                      <span className="text-neutral-300">
-                        {PAYMENT_METHOD_LABEL[p.method] ?? p.method}
-                      </span>
-                      <span className="font-semibold text-[#D8B36A]">
-                        {formatArs(p.amountCents)}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </section>
+          {/* Interactive Charts Row */}
+          <div className="grid gap-5 lg:grid-cols-12">
+            {/* Bar Chart: Ventas por horario */}
+            <Card className="p-5 lg:col-span-7">
+              <div className="mb-4 flex items-center justify-between">
+                <div>
+                  <h2 className="text-sm font-bold text-[#F5F2EB]">
+                    Distribución de ventas por horario
+                  </h2>
+                  <p className="text-xs text-[#9A989E]">
+                    Franjas pico de almuerzo y cena
+                  </p>
+                </div>
+                <Badge variant={hasLiveHourly ? 'success' : 'gold'}>
+                  {hasLiveHourly ? 'En vivo' : 'Demo'}
+                </Badge>
+              </div>
+              <div className="h-64 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={hourlyData}>
+                    <XAxis
+                      dataKey="hour"
+                      stroke="#9A989E"
+                      fontSize={12}
+                      tickLine={false}
+                      axisLine={false}
+                    />
+                    <YAxis
+                      stroke="#9A989E"
+                      fontSize={11}
+                      tickLine={false}
+                      axisLine={false}
+                      tickFormatter={(v) => `$${Math.round(v / 1000)}k`}
+                    />
+                    <Tooltip
+                      cursor={{ fill: '#212127' }}
+                      contentStyle={{
+                        backgroundColor: '#141417',
+                        borderColor: '#27272E',
+                        borderRadius: '12px',
+                        fontSize: '12px',
+                        color: '#F5F2EB',
+                      }}
+                      formatter={(val) => [
+                        `$${Number(val ?? 0).toLocaleString('es-AR')}`,
+                        'Ventas',
+                      ]}
+                    />
+                    <Bar
+                      dataKey="sales"
+                      fill="#C8232C"
+                      radius={[8, 8, 0, 0]}
+                    />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </Card>
 
-            <section className="rounded-2xl border border-neutral-800 bg-[#141414] p-5">
-              <h2 className="text-sm font-bold text-white">
-                Productos más vendidos hoy
-              </h2>
-              {dashboard.topProducts.length === 0 ? (
-                <p className="mt-3 text-xs text-neutral-400">
-                  Sin ventas registradas hoy.
-                </p>
-              ) : (
-                <ul className="mt-3 space-y-2 text-sm">
-                  {dashboard.topProducts.map((prod) => (
-                    <li key={prod.name} className="flex justify-between">
-                      <span className="text-neutral-300">
-                        {prod.quantity} × {prod.name}
-                      </span>
-                      <span className="font-semibold text-white">
-                        {formatArs(prod.revenueCents)}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </section>
+            {/* Donut Chart: Cobros por medio de pago */}
+            <Card className="p-5 lg:col-span-5">
+              <div className="mb-4 flex items-center justify-between">
+                <div>
+                  <h2 className="text-sm font-bold text-[#F5F2EB]">
+                    Cobros por medio de pago
+                  </h2>
+                  <p className="text-xs text-[#9A989E]">
+                    {hasLivePayments
+                      ? 'Datos en vivo de hoy'
+                      : 'Vista previa (sin cobros hoy)'}
+                  </p>
+                </div>
+                <Badge variant={hasLivePayments ? 'success' : 'gold'}>
+                  {hasLivePayments ? 'En vivo' : 'Demo'}
+                </Badge>
+              </div>
+              <div className="h-52 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    <Pie
+                      data={pieData}
+                      dataKey="value"
+                      nameKey="name"
+                      cx="50%"
+                      cy="50%"
+                      innerRadius={52}
+                      outerRadius={80}
+                      paddingAngle={3}
+                    >
+                      {pieData.map((entry) => (
+                        <Cell key={entry.name} fill={entry.color} />
+                      ))}
+                    </Pie>
+                    <Tooltip
+                      contentStyle={{
+                        backgroundColor: '#141417',
+                        borderColor: '#27272E',
+                        borderRadius: '12px',
+                        fontSize: '12px',
+                      }}
+                    />
+                  </PieChart>
+                </ResponsiveContainer>
+              </div>
+              <div className="mt-2 flex flex-wrap justify-center gap-3 text-xs">
+                {pieData.map((item) => (
+                  <div key={item.name} className="flex items-center gap-1.5">
+                    <span
+                      className="h-2.5 w-2.5 rounded-full"
+                      style={{ backgroundColor: item.color }}
+                    />
+                    <span className="text-[#9A989E]">{item.name}</span>
+                  </div>
+                ))}
+              </div>
+            </Card>
           </div>
         </div>
       )}
 
+      {/* TAB 2: CARTA Y PRECIOS (Shadcn Table + Live Switch + Modal) */}
       {tab === 'menu' && bootstrap && (
-        <div className="grid gap-6 lg:grid-cols-12">
-          <form
-            onSubmit={handleCreateProduct}
-            className="space-y-3 rounded-2xl border border-neutral-800 bg-[#141414] p-5 lg:col-span-4"
-          >
-            <h2 className="text-sm font-bold text-white">Nuevo producto</h2>
-            <input
-              required
-              placeholder="Nombre (ej. Empanada de carne)"
-              value={prodName}
-              onChange={(e) => setProdName(e.target.value)}
-              className="w-full rounded-xl border border-neutral-800 bg-[#0A0A0A] px-3 py-2 text-xs text-white"
-            />
-            <input
-              required
-              type="number"
-              min={1}
-              placeholder="Precio en ARS (ej. 2500)"
-              value={prodPrice}
-              onChange={(e) => setProdPrice(e.target.value)}
-              className="w-full rounded-xl border border-neutral-800 bg-[#0A0A0A] px-3 py-2 text-xs text-white"
-            />
-            <select
-              value={prodCategoryId}
-              onChange={(e) => setProdCategoryId(e.target.value)}
-              className="w-full rounded-xl border border-neutral-800 bg-[#0A0A0A] px-3 py-2 text-xs text-white"
-            >
-              {bootstrap.categories.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-            <select
-              value={prodStationId}
-              onChange={(e) => setProdStationId(e.target.value)}
-              className="w-full rounded-xl border border-neutral-800 bg-[#0A0A0A] px-3 py-2 text-xs text-white"
-            >
-              {bootstrap.stations.map((s) => (
-                <option key={s.id} value={s.id}>
-                  Sector: {s.name}
-                </option>
-              ))}
-            </select>
-            <button
-              type="submit"
-              className="w-full rounded-xl bg-[#D8B36A] py-2.5 text-xs font-bold text-black"
-            >
-              Agregar producto
-            </button>
-          </form>
+        <Card className="overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#27272E] p-5">
+            <div>
+              <h2 className="text-sm font-bold text-[#F5F2EB]">
+                Carta digital de ARGENTO
+              </h2>
+              <p className="text-xs text-[#9A989E]">
+                Los cambios de disponibilidad se reflejan al instante en todas
+                las mesas QR.
+              </p>
+            </div>
+            <Button onClick={() => setProductDialogOpen(true)}>
+              <Plus className="h-4 w-4" />
+              Nuevo producto
+            </Button>
+          </div>
 
-          <section className="space-y-4 lg:col-span-8">
-            {bootstrap.categories.map((cat) => (
-              <div
-                key={cat.id}
-                className="rounded-2xl border border-neutral-800 bg-[#141414] p-5"
-              >
-                <h3 className="text-xs font-semibold uppercase tracking-wider text-[#D8B36A]">
-                  {cat.name}
-                </h3>
-                <ul className="mt-3 divide-y divide-neutral-800">
-                  {cat.products.map((p) => (
-                    <li
-                      key={p.id}
-                      className="flex items-center justify-between py-2.5 text-sm"
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Producto</TableHead>
+                <TableHead>Categoría</TableHead>
+                <TableHead>Sector KDS</TableHead>
+                <TableHead>Precio</TableHead>
+                <TableHead>Disponible</TableHead>
+                <TableHead className="text-right">Acciones</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {filteredProducts.map((p) => (
+                <TableRow key={p.id}>
+                  <TableCell className="font-semibold">{p.name}</TableCell>
+                  <TableCell>
+                    <Badge variant="muted">{p.categoryName}</Badge>
+                  </TableCell>
+                  <TableCell>
+                    <Badge variant="gold">{p.prepStation.name}</Badge>
+                  </TableCell>
+                  <TableCell className="font-bold text-[#C89B54]">
+                    {formatArs(p.priceCents)}
+                  </TableCell>
+                  <TableCell>
+                    <Switch
+                      checked={p.isAvailable}
+                      onCheckedChange={(v) => toggleAvailability(p, v)}
+                      ariaLabel={`Disponibilidad de ${p.name}`}
+                    />
+                  </TableCell>
+                  <TableCell className="text-right">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setEditingProduct(p);
+                        setEditPriceArs(String(Math.round(p.priceCents / 100)));
+                      }}
                     >
-                      <div>
-                        <span className="font-medium text-white">{p.name}</span>
-                        <span className="ml-2 text-xs text-neutral-400">
-                          ({p.prepStation.name})
-                        </span>
-                      </div>
-                      <span className="font-semibold text-[#D8B36A]">
-                        {formatArs(p.priceCents)}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ))}
-          </section>
-        </div>
-      )}
-
-      {tab === 'tables' && bootstrap && (
-        <div className="grid gap-6 lg:grid-cols-12">
-          <form
-            onSubmit={handleCreateTable}
-            className="space-y-3 rounded-2xl border border-neutral-800 bg-[#141414] p-5 lg:col-span-4"
-          >
-            <h2 className="text-sm font-bold text-white">Nueva mesa con QR</h2>
-            <input
-              required
-              placeholder="Número (ej. 13)"
-              value={tableNumber}
-              onChange={(e) => setTableNumber(e.target.value)}
-              className="w-full rounded-xl border border-neutral-800 bg-[#0A0A0A] px-3 py-2 text-xs text-white"
-            />
-            <input
-              required
-              type="number"
-              min={1}
-              max={30}
-              value={tableCapacity}
-              onChange={(e) => setTableCapacity(e.target.value)}
-              className="w-full rounded-xl border border-neutral-800 bg-[#0A0A0A] px-3 py-2 text-xs text-white"
-            />
-            <select
-              value={tableSectorId}
-              onChange={(e) => setTableSectorId(e.target.value)}
-              className="w-full rounded-xl border border-neutral-800 bg-[#0A0A0A] px-3 py-2 text-xs text-white"
-            >
-              {bootstrap.sectors.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
+                      <Pencil className="h-3.5 w-3.5" />
+                      Precio
+                    </Button>
+                  </TableCell>
+                </TableRow>
               ))}
-            </select>
-            <button
-              type="submit"
-              className="w-full rounded-xl bg-[#D8B36A] py-2.5 text-xs font-bold text-black"
-            >
-              Crear mesa
-            </button>
-          </form>
+            </TableBody>
+          </Table>
+        </Card>
+      )}
 
-          <section className="grid gap-3 sm:grid-cols-2 lg:col-span-8">
-            {bootstrap.tables.map((t) => (
-              <div
-                key={t.id}
-                className="flex items-center justify-between rounded-2xl border border-neutral-800 bg-[#141414] p-4"
-              >
-                <div>
-                  <p className="text-sm font-bold text-white">
-                    Mesa {t.number} · Cap. {t.capacity}
+      {/* TAB 3: MESAS Y QR */}
+      {tab === 'tables' && bootstrap && (
+        <div className="space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-bold text-[#F5F2EB]">
+              Mesas configuradas ({bootstrap.tables.length})
+            </h2>
+            <Button onClick={() => setTableDialogOpen(true)}>
+              <Plus className="h-4 w-4" />
+              Nueva mesa
+            </Button>
+          </div>
+
+          <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
+            {bootstrap.tables.map((t) => {
+              const qrUrl = `${MENU_BASE}/m/${t.qrCode}`;
+              return (
+                <Card key={t.id} className="p-4">
+                  <div className="flex items-center justify-between">
+                    <span className="text-base font-bold text-[#F5F2EB]">
+                      Mesa {t.number}
+                    </span>
+                    <Badge variant="muted">Cap. {t.capacity}</Badge>
+                  </div>
+                  <p className="mt-1 text-xs text-[#9A989E]">
+                    {t.sector.name} · {t.qrCode}
                   </p>
-                  <p className="text-xs text-neutral-400">
-                    {t.sector.name} · QR: {t.qrCode}
-                  </p>
-                </div>
-                <a
-                  href={`${MENU_BASE}/m/${t.qrCode}`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="rounded-lg border border-[#D8B36A]/50 px-2.5 py-1 text-xs text-[#D8B36A]"
-                >
-                  Abrir QR
-                </a>
-              </div>
-            ))}
-          </section>
+                  <div className="mt-4 flex gap-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="flex-1"
+                      onClick={() => setQrPreviewTable(t)}
+                    >
+                      <QrCode className="h-3.5 w-3.5" />
+                      Ver QR
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        navigator.clipboard.writeText(qrUrl);
+                        toast.success(`Link QR de Mesa ${t.number} copiado`);
+                      }}
+                      aria-label={`Copiar link QR de Mesa ${t.number}`}
+                    >
+                      <Copy className="h-3.5 w-3.5" />
+                    </Button>
+                    <a
+                      href={qrUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#C8232C] px-3 text-xs font-semibold text-white hover:bg-[#DC2626]"
+                    >
+                      Abrir
+                      <ExternalLink className="h-3.5 w-3.5" />
+                    </a>
+                  </div>
+                </Card>
+              );
+            })}
+          </div>
         </div>
       )}
 
+      {/* TAB 4: PERSONAL Y ROLES */}
+      {tab === 'staff' && bootstrap && (
+        <Card className="overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#27272E] p-5">
+            <div>
+              <h2 className="text-sm font-bold text-[#F5F2EB]">
+                Personal y roles ({bootstrap.staff.length})
+              </h2>
+              <p className="text-xs text-[#9A989E]">
+                Cada usuario accede únicamente a las funcionalidades autorizadas (RN-019).
+              </p>
+            </div>
+            <Button onClick={() => setStaffDialogOpen(true)}>
+              <UserPlus className="h-4 w-4" />
+              Nuevo usuario
+            </Button>
+          </div>
+
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Nombre</TableHead>
+                <TableHead>Email</TableHead>
+                <TableHead>Rol</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {bootstrap.staff.map((st) => (
+                <TableRow key={st.id}>
+                  <TableCell className="font-semibold">{st.fullName}</TableCell>
+                  <TableCell className="text-[#9A989E]">{st.email}</TableCell>
+                  <TableCell>
+                    <Badge
+                      variant={
+                        st.role === 'ADMIN' || st.role === 'SUPERVISOR'
+                          ? 'gold'
+                          : 'muted'
+                      }
+                    >
+                      {st.role}
+                    </Badge>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </Card>
+      )}
+
+      {/* TAB 5: ALERTAS SLA */}
       {tab === 'sla' && (
-        <form
-          onSubmit={handleSaveSla}
-          className="max-w-xl space-y-4 rounded-2xl border border-neutral-800 bg-[#141414] p-6"
-        >
-          <h2 className="text-sm font-bold text-white">
+        <Card className="max-w-2xl p-6">
+          <h2 className="text-base font-bold text-[#F5F2EB]">
             Tiempos máximos de atención (segundos · RN-015)
           </h2>
-          {(
-            [
-              ['orderAcceptMaxSec', 'Aceptación de pedido por mozo'],
-              ['kitchenPrepMaxSec', 'Preparación en cocina'],
-              ['barPrepMaxSec', 'Preparación en barra'],
-              ['pickupMaxSec', 'Retiro de comanda lista'],
-              ['attentionCallMaxSec', 'Respuesta a llamado al mozo'],
-              ['billDeliveryMaxSec', 'Entrega de cuenta solicitada'],
-              ['billPaymentMaxSec', 'Cobro tras presentar cuenta'],
-            ] as const
-          ).map(([key, label]) => (
-            <div key={key} className="flex items-center justify-between gap-4">
-              <label className="text-xs text-neutral-300">{label}</label>
-              <input
-                type="number"
-                min={30}
-                value={slaForm[key]}
-                onChange={(e) =>
-                  setSlaForm((prev) => ({
-                    ...prev,
-                    [key]: Number(e.target.value) || 60,
-                  }))
-                }
-                className="w-28 rounded-xl border border-neutral-700 bg-[#0A0A0A] px-3 py-1.5 text-right text-xs text-white"
+          <p className="mt-1 text-xs text-[#9A989E]">
+            Cuando un pedido, comanda o llamado supere estos tiempos, el
+            Supervisor recibe una alerta operativa automática.
+          </p>
+          <form onSubmit={handleSaveSla} className="mt-5 space-y-3.5">
+            {(
+              [
+                ['orderAcceptMaxSec', 'Aceptación de pedido por mozo'],
+                ['kitchenPrepMaxSec', 'Preparación en cocina'],
+                ['barPrepMaxSec', 'Preparación en barra'],
+                ['pickupMaxSec', 'Retiro de comanda lista'],
+                ['attentionCallMaxSec', 'Respuesta a llamado al mozo'],
+                ['billDeliveryMaxSec', 'Entrega de cuenta solicitada'],
+                ['billPaymentMaxSec', 'Cobro tras presentar cuenta'],
+              ] as const
+            ).map(([key, label]) => (
+              <div
+                key={key}
+                className="flex items-center justify-between gap-4 rounded-xl bg-[#141417] px-4 py-2.5"
+              >
+                <label className="text-xs font-medium text-[#F5F2EB]">
+                  {label}
+                </label>
+                <Input
+                  type="number"
+                  min={30}
+                  value={slaForm[key]}
+                  onChange={(e) =>
+                    setSlaForm((prev) => ({
+                      ...prev,
+                      [key]: Number(e.target.value) || 60,
+                    }))
+                  }
+                  className="h-8 w-24 text-right text-xs"
+                />
+              </div>
+            ))}
+            <Button type="submit" size="lg" className="mt-2 w-full">
+              Guardar umbrales SLA
+            </Button>
+          </form>
+        </Card>
+      )}
+
+      {/* Dialog: Nuevo Producto */}
+      <Dialog
+        open={productDialogOpen}
+        onClose={() => setProductDialogOpen(false)}
+        title="Agregar producto a la carta"
+        description="Se publicará al instante en la carta QR del establecimiento."
+      >
+        <form onSubmit={handleCreateProduct} className="space-y-3.5">
+          <Input
+            required
+            placeholder="Nombre (ej. Empanada de carne cortada a cuchillo)"
+            value={prodName}
+            onChange={(e) => setProdName(e.target.value)}
+          />
+          <Input
+            required
+            type="number"
+            min={1}
+            placeholder="Precio en ARS (ej. 2500)"
+            value={prodPrice}
+            onChange={(e) => setProdPrice(e.target.value)}
+          />
+          <select
+            value={prodCategoryId}
+            onChange={(e) => setProdCategoryId(e.target.value)}
+            className="h-10 w-full rounded-xl border border-[#27272E] bg-[#0E0E10] px-3 text-sm text-[#F5F2EB]"
+          >
+            {bootstrap?.categories.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+          <select
+            value={prodStationId}
+            onChange={(e) => setProdStationId(e.target.value)}
+            className="h-10 w-full rounded-xl border border-[#27272E] bg-[#0E0E10] px-3 text-sm text-[#F5F2EB]"
+          >
+            {bootstrap?.stations.map((s) => (
+              <option key={s.id} value={s.id}>
+                Sector KDS: {s.name}
+              </option>
+            ))}
+          </select>
+          <Button type="submit" size="lg" className="w-full">
+            Crear producto
+          </Button>
+        </form>
+      </Dialog>
+
+      {/* Dialog: Editar Precio */}
+      <Dialog
+        open={Boolean(editingProduct)}
+        onClose={() => setEditingProduct(null)}
+        title={`Editar precio · ${editingProduct?.name ?? ''}`}
+        description="Los pedidos ya confirmados conservan el precio original (RN-009)."
+      >
+        <form onSubmit={handleUpdatePrice} className="space-y-4">
+          <Input
+            required
+            type="number"
+            min={1}
+            value={editPriceArs}
+            onChange={(e) => setEditPriceArs(e.target.value)}
+            placeholder="Nuevo precio en ARS"
+          />
+          <Button type="submit" size="lg" className="w-full">
+            Actualizar precio
+          </Button>
+        </form>
+      </Dialog>
+
+      {/* Dialog: Nueva Mesa */}
+      <Dialog
+        open={tableDialogOpen}
+        onClose={() => setTableDialogOpen(false)}
+        title="Nueva mesa con código QR"
+        description="Genera automáticamente un código QR único asociado a esta sucursal."
+      >
+        <form onSubmit={handleCreateTable} className="space-y-3.5">
+          <Input
+            required
+            placeholder="Número de mesa (ej. 13)"
+            value={tableNumber}
+            onChange={(e) => setTableNumber(e.target.value)}
+          />
+          <Input
+            required
+            type="number"
+            min={1}
+            max={30}
+            value={tableCapacity}
+            onChange={(e) => setTableCapacity(e.target.value)}
+            placeholder="Capacidad de comensales"
+          />
+          <select
+            value={tableSectorId}
+            onChange={(e) => setTableSectorId(e.target.value)}
+            className="h-10 w-full rounded-xl border border-[#27272E] bg-[#0E0E10] px-3 text-sm text-[#F5F2EB]"
+          >
+            {bootstrap?.sectors.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
+              </option>
+            ))}
+          </select>
+          <Button type="submit" size="lg" className="w-full">
+            Crear mesa
+          </Button>
+        </form>
+      </Dialog>
+
+      {/* Dialog: Nuevo Usuario */}
+      <Dialog
+        open={staffDialogOpen}
+        onClose={() => setStaffDialogOpen(false)}
+        title="Alta de personal"
+        description="Creá una cuenta con rol específico y PIN KDS opcional de 4 dígitos."
+      >
+        <form onSubmit={handleCreateStaff} className="space-y-3.5">
+          <Input
+            required
+            placeholder="Nombre completo"
+            value={staffFullName}
+            onChange={(e) => setStaffFullName(e.target.value)}
+          />
+          <Input
+            required
+            type="email"
+            placeholder="Email (ej. juan@argento.com)"
+            value={staffEmail}
+            onChange={(e) => setStaffEmail(e.target.value)}
+          />
+          <Input
+            required
+            type="password"
+            minLength={6}
+            placeholder="Contraseña (mín. 6 caracteres)"
+            value={staffPassword}
+            onChange={(e) => setStaffPassword(e.target.value)}
+          />
+          <select
+            value={staffRole}
+            onChange={(e) => setStaffRole(e.target.value)}
+            className="h-10 w-full rounded-xl border border-[#27272E] bg-[#0E0E10] px-3 text-sm text-[#F5F2EB]"
+          >
+            <option value="WAITER">Mozo (WAITER)</option>
+            <option value="KITCHEN">Cocina (KITCHEN)</option>
+            <option value="BAR">Barra (BAR)</option>
+            <option value="CASHIER">Caja (CASHIER)</option>
+            <option value="SUPERVISOR">Supervisor (SUPERVISOR)</option>
+            <option value="ADMIN">Administrador (ADMIN)</option>
+          </select>
+          <Input
+            type="text"
+            inputMode="numeric"
+            pattern="\d{4}"
+            maxLength={4}
+            placeholder="PIN KDS de 4 dígitos (opcional)"
+            value={staffKdsPin}
+            onChange={(e) => setStaffKdsPin(e.target.value)}
+          />
+          <Button type="submit" size="lg" className="w-full">
+            Crear usuario
+          </Button>
+        </form>
+      </Dialog>
+
+      {/* Dialog: QR Imprimible por Mesa */}
+      <Dialog
+        open={Boolean(qrPreviewTable)}
+        onClose={() => setQrPreviewTable(null)}
+        title={`Código QR · Mesa ${qrPreviewTable?.number ?? ''}`}
+        description={qrPreviewTable?.sector.name}
+      >
+        {qrPreviewTable && (
+          <div className="flex flex-col items-center gap-4">
+            <div className="rounded-2xl bg-white p-5 shadow-inner">
+              <QRCodeSVG
+                value={`${MENU_BASE}/m/${qrPreviewTable.qrCode}`}
+                size={220}
+                level="M"
+                includeMargin={false}
               />
             </div>
-          ))}
-          <button
-            type="submit"
-            className="w-full rounded-xl bg-[#D8B36A] py-2.5 text-xs font-bold text-black"
-          >
-            Guardar configuración SLA
-          </button>
-        </form>
-      )}
-    </main>
+            <div className="text-center">
+              <p className="font-display text-lg font-bold tracking-widest text-[#F5F2EB]">
+                ARGENTO
+              </p>
+              <p className="text-xs text-[#C89B54]">
+                Mesa {qrPreviewTable.number} · {qrPreviewTable.sector.name}
+              </p>
+              <p className="mt-1 break-all text-[11px] text-[#9A989E]">
+                {`${MENU_BASE}/m/${qrPreviewTable.qrCode}`}
+              </p>
+            </div>
+            <div className="flex w-full gap-2">
+              <Button
+                variant="outline"
+                className="flex-1"
+                onClick={() => {
+                  navigator.clipboard.writeText(
+                    `${MENU_BASE}/m/${qrPreviewTable.qrCode}`,
+                  );
+                  toast.success('Link QR copiado');
+                }}
+              >
+                <Copy className="h-3.5 w-3.5" />
+                Copiar link
+              </Button>
+              <Button className="flex-1" onClick={() => window.print()}>
+                <Printer className="h-3.5 w-3.5" />
+                Imprimir
+              </Button>
+            </div>
+          </div>
+        )}
+      </Dialog>
+    </PortalShell>
   );
 }

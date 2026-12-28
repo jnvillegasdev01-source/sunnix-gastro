@@ -43,7 +43,8 @@ DECLARE
     'bills',
     'payments',
     'sla_alert_configs',
-    'audit_logs'
+    'audit_logs',
+    'push_subscriptions'
   ];
 BEGIN
   FOREACH tbl IN ARRAY tenant_tables

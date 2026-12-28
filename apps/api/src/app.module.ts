@@ -4,6 +4,7 @@ import { join } from 'path';
 import { PrismaModule } from './shared/prisma/prisma.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { RealtimeModule } from './modules/realtime/realtime.module';
+import { NotificationsModule } from './modules/notifications/notifications.module';
 import { SessionsModule } from './modules/sessions/sessions.module';
 import { CatalogModule } from './modules/catalog/catalog.module';
 import { OrdersModule } from './modules/orders/orders.module';
@@ -24,6 +25,7 @@ import { HealthController } from './modules/health/health.controller';
     PrismaModule,
     AuthModule,
     RealtimeModule,
+    NotificationsModule,
     SessionsModule,
     CatalogModule,
     OrdersModule,

@@ -3,10 +3,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { SocketEvents } from '@sunnix/shared';
-import {
-  StaffLoginCard,
-  StaffSession,
-} from '@/components/StaffLoginCard';
+import { PortalShell } from '@/components/PortalShell';
+import { StaffLoginCard, StaffSession } from '@/components/StaffLoginCard';
 import {
   apiFetch,
   COMANDA_STATUS_LABEL,
@@ -69,7 +67,9 @@ export default function KdsStationPage() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    const raw = sessionStorage.getItem(storageKey);
+    const raw =
+      sessionStorage.getItem(storageKey) ??
+      sessionStorage.getItem('sunnix_portal_session');
     if (raw) {
       try {
         setSession(JSON.parse(raw) as StaffSession);
@@ -214,156 +214,149 @@ export default function KdsStationPage() {
     );
   }
 
-  return (
-    <main className="mx-auto min-h-screen max-w-5xl px-5 py-6">
-      <header className="mb-6 flex items-center justify-between">
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[#D8B36A]">
-            KDS · Tiempo real
-          </p>
-          <h1 className="text-2xl font-bold text-white">
-            {station?.name ?? stationSlug}
-          </h1>
-        </div>
-        <button
-          onClick={() => {
-            sessionStorage.removeItem(storageKey);
-            setSession(null);
-          }}
-          className="rounded-xl border border-neutral-800 px-3 py-1.5 text-xs text-neutral-400 hover:text-white"
-        >
-          Salir
-        </button>
-      </header>
+  const stockPanel = (
+    <div className="rounded-3xl border border-[#27272E] bg-[#18181C] p-5">
+      <h2 className="text-base font-bold text-[#F5F2EB]">
+        Stock rápido · {station?.name ?? stationSlug}
+      </h2>
+      <p className="mt-1 text-xs text-[#9A989E]">
+        Tocá un producto para marcarlo agotado o disponible en toda la carta QR.
+      </p>
+      <div className="mt-4 space-y-2">
+        {stationProducts.map((p) => (
+          <button
+            key={p.id}
+            disabled={busyId === p.id}
+            onClick={() => toggleProduct(p.id, p.isAvailable)}
+            className={`flex w-full items-center justify-between rounded-xl border px-3.5 py-2.5 text-xs font-semibold transition-colors ${
+              p.isAvailable
+                ? 'border-[#27272E] bg-[#141417] text-[#F5F2EB] hover:border-emerald-700'
+                : 'border-[#C8232C]/60 bg-[#C8232C]/15 text-[#F87171]'
+            }`}
+          >
+            <span>{p.name}</span>
+            <span>{p.isAvailable ? 'Disponible' : 'Agotado'}</span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
 
+  return (
+    <PortalShell
+      session={session}
+      onLogout={() => {
+        sessionStorage.removeItem(storageKey);
+        sessionStorage.removeItem('sunnix_portal_session');
+        setSession(null);
+      }}
+      rightPanel={stockPanel}
+    >
       {error && (
-        <div className="mb-4 rounded-xl border border-red-800/60 bg-red-950/40 px-4 py-3 text-xs text-red-300">
+        <div className="mb-4 rounded-xl bg-[#C8232C]/20 px-4 py-3 text-xs text-red-300">
           {error}
         </div>
       )}
 
-      {/* Comandas Grid */}
-      <section className="mb-8">
-        <h2 className="mb-3 text-xs font-semibold uppercase tracking-[0.18em] text-[#D8B36A]">
-          Comandas activas ({comandas.length})
-        </h2>
-        {comandas.length === 0 ? (
-          <div className="rounded-2xl border border-neutral-800 bg-[#141414] p-6 text-sm text-neutral-400">
-            Sin comandas pendientes en {station?.name ?? stationSlug}.
-          </div>
-        ) : (
-          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-            {comandas.map((c) => (
-              <div
-                key={c.id}
-                className="flex flex-col justify-between rounded-2xl border border-neutral-800 bg-[#141414] p-5"
-              >
-                <div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-lg font-bold text-white">
-                      Mesa {c.order.tableSession.diningTable.number}
-                    </span>
-                    <span className="rounded-full bg-[#D8B36A]/20 px-2.5 py-0.5 text-[11px] font-semibold text-[#D8B36A]">
-                      {COMANDA_STATUS_LABEL[c.status] ?? c.status}
-                    </span>
-                  </div>
-                  <p className="mt-0.5 text-xs text-neutral-400">
-                    Comanda #{String(c.comandaNumber).padStart(3, '0')} · Pedido #
-                    {String(c.order.orderNumber).padStart(3, '0')}
-                  </p>
+      <div className="mb-4 flex items-center justify-between">
+        <h1 className="text-lg font-bold text-[#F5F2EB]">
+          Comandas en {station?.name ?? stationSlug} ({comandas.length})
+        </h1>
+      </div>
 
-                  <ul className="my-4 space-y-2 border-y border-neutral-800 py-3">
-                    {c.items.map((ci) => (
-                      <li
-                        key={ci.id}
-                        className="flex items-start justify-between gap-2 text-sm"
-                      >
-                        <div
-                          className={
-                            ci.orderItem.status === 'CANCELED'
-                              ? 'line-through text-neutral-500'
-                              : 'text-white'
-                          }
-                        >
-                          <span className="font-semibold">
-                            {ci.orderItem.quantity} ×{' '}
-                            {ci.orderItem.productNameSnapshot}
-                          </span>
-                          {ci.orderItem.notes && (
-                            <p className="text-xs text-[#D8B36A]">
-                              Nota: {ci.orderItem.notes}
-                            </p>
-                          )}
-                        </div>
-                        {ci.orderItem.status !== 'CANCELED' &&
-                          c.status !== 'READY' &&
-                          c.status !== 'PICKED_UP' && (
-                            <button
-                              disabled={busyId === ci.orderItem.id}
-                              onClick={() => markOutOfStock(ci.orderItem.id)}
-                              className="shrink-0 rounded-lg border border-orange-500/40 px-2 py-0.5 text-[10px] font-semibold text-orange-400 hover:bg-orange-500/20"
-                            >
-                              Agotado
-                            </button>
-                          )}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-
-                <div className="flex gap-2">
-                  {c.status === 'NEW' && (
-                    <button
-                      disabled={busyId === c.id}
-                      onClick={() => setComandaStatus(c.id, 'IN_PREPARATION')}
-                      className="w-full rounded-xl bg-[#D8B36A] py-2 text-xs font-bold text-black disabled:opacity-50"
-                    >
-                      Iniciar preparación
-                    </button>
-                  )}
-                  {c.status === 'IN_PREPARATION' && (
-                    <button
-                      disabled={busyId === c.id}
-                      onClick={() => setComandaStatus(c.id, 'READY')}
-                      className="w-full rounded-xl bg-emerald-500 py-2 text-xs font-bold text-black disabled:opacity-50"
-                    >
-                      Marcar Listo
-                    </button>
-                  )}
-                  {(c.status === 'READY' || c.status === 'PICKED_UP') && (
-                    <p className="w-full text-center text-xs text-emerald-400">
-                      Esperando retiro/entrega del mozo
-                    </p>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
-
-      {/* Station Product Availability */}
-      <section className="rounded-2xl border border-neutral-800 bg-[#141414] p-5">
-        <h2 className="mb-3 text-xs font-semibold uppercase tracking-[0.18em] text-neutral-400">
-          Disponibilidad de productos ({station?.name})
-        </h2>
-        <div className="flex flex-wrap gap-2">
-          {stationProducts.map((p) => (
-            <button
-              key={p.id}
-              disabled={busyId === p.id}
-              onClick={() => toggleProduct(p.id, p.isAvailable)}
-              className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors ${
-                p.isAvailable
-                  ? 'border-emerald-700/60 bg-emerald-950/30 text-emerald-300'
-                  : 'border-red-800/60 bg-red-950/40 text-red-300'
-              }`}
+      {comandas.length === 0 ? (
+        <div className="rounded-2xl border border-[#27272E] bg-[#18181C] p-6 text-sm text-[#9A989E]">
+          Sin comandas pendientes en {station?.name ?? stationSlug}.
+        </div>
+      ) : (
+        <div className="grid gap-4 md:grid-cols-2">
+          {comandas.map((c) => (
+            <div
+              key={c.id}
+              className="flex flex-col justify-between rounded-2xl border border-[#27272E] bg-[#18181C] p-5"
             >
-              {p.name} · {p.isAvailable ? 'Disponible' : 'Agotado'}
-            </button>
+              <div>
+                <div className="flex items-center justify-between">
+                  <span className="text-lg font-bold text-[#F5F2EB]">
+                    Mesa {c.order.tableSession.diningTable.number}
+                  </span>
+                  <span className="rounded-full bg-[#C8232C]/20 px-2.5 py-0.5 text-[11px] font-semibold text-[#F87171]">
+                    {COMANDA_STATUS_LABEL[c.status] ?? c.status}
+                  </span>
+                </div>
+                <p className="mt-0.5 text-xs text-[#9A989E]">
+                  Comanda #{String(c.comandaNumber).padStart(3, '0')} · Pedido #
+                  {String(c.order.orderNumber).padStart(3, '0')}
+                </p>
+
+                <ul className="my-4 space-y-2 border-y border-[#27272E] py-3">
+                  {c.items.map((ci) => (
+                    <li
+                      key={ci.id}
+                      className="flex items-start justify-between gap-2 text-sm"
+                    >
+                      <div
+                        className={
+                          ci.orderItem.status === 'CANCELED'
+                            ? 'line-through text-[#9A989E]'
+                            : 'text-[#F5F2EB]'
+                        }
+                      >
+                        <span className="font-semibold">
+                          {ci.orderItem.quantity} ×{' '}
+                          {ci.orderItem.productNameSnapshot}
+                        </span>
+                        {ci.orderItem.notes && (
+                          <p className="text-xs text-[#C89B54]">
+                            Nota: {ci.orderItem.notes}
+                          </p>
+                        )}
+                      </div>
+                      {ci.orderItem.status !== 'CANCELED' &&
+                        c.status !== 'READY' &&
+                        c.status !== 'PICKED_UP' && (
+                          <button
+                            disabled={busyId === ci.orderItem.id}
+                            onClick={() => markOutOfStock(ci.orderItem.id)}
+                            className="shrink-0 rounded-lg border border-[#C8232C]/50 px-2 py-0.5 text-[10px] font-semibold text-[#F87171] hover:bg-[#C8232C]/20"
+                          >
+                            Agotado
+                          </button>
+                        )}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              <div>
+                {c.status === 'NEW' && (
+                  <button
+                    disabled={busyId === c.id}
+                    onClick={() => setComandaStatus(c.id, 'IN_PREPARATION')}
+                    className="w-full rounded-xl bg-[#C8232C] py-2.5 text-xs font-bold text-white hover:bg-[#DC2626] disabled:opacity-50"
+                  >
+                    Iniciar preparación
+                  </button>
+                )}
+                {c.status === 'IN_PREPARATION' && (
+                  <button
+                    disabled={busyId === c.id}
+                    onClick={() => setComandaStatus(c.id, 'READY')}
+                    className="w-full rounded-xl bg-emerald-500 py-2.5 text-xs font-bold text-black disabled:opacity-50"
+                  >
+                    Marcar Listo
+                  </button>
+                )}
+                {(c.status === 'READY' || c.status === 'PICKED_UP') && (
+                  <p className="text-center text-xs font-medium text-emerald-400">
+                    Esperando retiro/entrega del mozo
+                  </p>
+                )}
+              </div>
+            </div>
           ))}
         </div>
-      </section>
-    </main>
+      )}
+    </PortalShell>
   );
 }

@@ -134,6 +134,23 @@ export class ReportsService {
         .sort((a, b) => b.revenueCents - a.revenueCents)
         .slice(0, 8);
 
+      // Real hourly sales distribution from confirmed orders today
+      const hourlyMap = new Map<number, number>();
+      for (const ord of ordersToday) {
+        if (ord.status === 'PENDING_ACCEPTANCE') continue;
+        const hour = ord.submittedAt.getHours();
+        const orderTotal = ord.items
+          .filter((i) => i.status !== 'CANCELED')
+          .reduce((sum, i) => sum + i.unitPriceCents * i.quantity, 0);
+        hourlyMap.set(hour, (hourlyMap.get(hour) ?? 0) + orderTotal);
+      }
+      const hourlySales = [...hourlyMap.entries()]
+        .sort((a, b) => a[0] - b[0])
+        .map(([h, salesCents]) => ({
+          hour: `${String(h).padStart(2, '0')} h`,
+          salesCents,
+        }));
+
       return {
         salesTodayCents,
         collectedTodayCents,
@@ -145,6 +162,7 @@ export class ReportsService {
         occupancyPercentage,
         paymentBreakdown,
         topProducts,
+        hourlySales,
       };
     });
   }

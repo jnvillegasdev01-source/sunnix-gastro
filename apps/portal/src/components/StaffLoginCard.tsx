@@ -49,37 +49,53 @@ export function StaffLoginCard({
 
   return (
     <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center px-6">
-      <div className="rounded-2xl border border-neutral-800 bg-[#141414] p-6">
-        <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[#D8B36A]">
-          Sunnix Gastro · ARGENTO
-        </p>
-        <h1 className="mt-2 text-xl font-bold text-white">{title}</h1>
+      <div className="rounded-3xl border border-[#27272E] bg-[#18181C] p-7 shadow-2xl">
+        <div className="flex items-center gap-3">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-b from-[#D92B2B] to-[#9E1B1B] shadow-md shadow-[#C8232C]/30">
+            <span className="font-display text-sm font-bold text-white">A</span>
+          </div>
+          <div>
+            <p className="font-display text-sm font-bold tracking-[0.14em] text-[#F5F2EB]">
+              ARGENTO
+            </p>
+            <p className="text-[11px] font-medium text-[#C89B54]">
+              Sunnix Gastro · Portal Operativo
+            </p>
+          </div>
+        </div>
+
+        <h1 className="mt-5 text-xl font-bold text-[#F5F2EB]">{title}</h1>
+
         <form onSubmit={handleSubmit} className="mt-5 space-y-4">
           <div>
-            <label className="block text-xs text-neutral-400">Email</label>
+            <label className="block text-xs font-medium text-[#9A989E]">
+              Email
+            </label>
             <input
               type="email"
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              className="mt-1 w-full rounded-xl border border-neutral-800 bg-[#0A0A0A] px-3 py-2.5 text-sm text-white"
+              className="mt-1.5 w-full rounded-xl border border-[#27272E] bg-[#0E0E10] px-3.5 py-2.5 text-sm text-[#F5F2EB] focus:border-[#C8232C] focus:outline-none"
             />
           </div>
           <div>
-            <label className="block text-xs text-neutral-400">Contraseña</label>
+            <label className="block text-xs font-medium text-[#9A989E]">
+              Contraseña
+            </label>
             <input
               type="password"
               required
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className="mt-1 w-full rounded-xl border border-neutral-800 bg-[#0A0A0A] px-3 py-2.5 text-sm text-white"
+              className="mt-1.5 w-full rounded-xl border border-[#27272E] bg-[#0E0E10] px-3.5 py-2.5 text-sm text-[#F5F2EB] focus:border-[#C8232C] focus:outline-none"
             />
           </div>
-          {error && <p className="text-xs text-red-400">{error}</p>}
+          {error && <p className="text-xs font-medium text-[#F87171]">{error}</p>}
           <button
             disabled={loading}
             type="submit"
-            className="w-full rounded-xl bg-[#D8B36A] py-2.5 text-sm font-bold text-black disabled:opacity-50"
+            className="w-full rounded-xl bg-gradient-to-r from-[#D92B2B] to-[#B91C1C] py-3 text-sm font-bold text-white shadow-lg shadow-[#C8232C]/25 transition-opacity hover:opacity-95 disabled:opacity-50"
           >
             {loading ? 'Ingresando...' : 'Ingresar'}
           </button>

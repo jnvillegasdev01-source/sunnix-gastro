@@ -14,12 +14,14 @@ import {
 import { AuthUser } from '../../shared/auth/current-user.decorator';
 import { PrismaService } from '../../shared/prisma/prisma.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
+import { NotificationsService } from '../notifications/notifications.service';
 
 @Injectable()
 export class OrdersService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly realtime: RealtimeGateway,
+    private readonly notifications: NotificationsService,
   ) {}
 
   /**
@@ -40,7 +42,7 @@ export class OrdersService {
       throw new NotFoundException('Table QR not found');
     }
 
-    const { order, isDuplicate, waiterId, branchId } = await this.prisma.withTenant(
+    const { order, isDuplicate, waiterId, branchId, tableNumber } = await this.prisma.withTenant(
       tableRef.organizationId,
       async (tx) => {
         const session = await tx.tableSession.findFirst({
@@ -85,6 +87,7 @@ export class OrdersService {
             isDuplicate: true,
             waiterId: session.assignedWaiterId,
             branchId: session.branchId,
+            tableNumber: session.diningTable.number,
           };
         }
 
@@ -172,6 +175,7 @@ export class OrdersService {
           isDuplicate: false,
           waiterId: session.assignedWaiterId,
           branchId: session.branchId,
+          tableNumber: session.diningTable.number,
         };
       },
     );
@@ -193,6 +197,13 @@ export class OrdersService {
           SocketEvents.ORDER_SUBMITTED,
           order,
         );
+        void this.notifications.sendToUser(tableRef.organizationId, waiterId, {
+          title: `Nuevo pedido · Mesa ${tableNumber}`,
+          body: `Pedido #${String(order.orderNumber).padStart(3, '0')} pendiente de aceptación.`,
+          url: '/waiter',
+          tag: `order-${order.id}`,
+          urgent: true,
+        });
       }
     }
 

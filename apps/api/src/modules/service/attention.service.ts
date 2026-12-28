@@ -14,6 +14,7 @@ import {
 import { AuthUser } from '../../shared/auth/current-user.decorator';
 import { PrismaService } from '../../shared/prisma/prisma.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
+import { NotificationsService } from '../notifications/notifications.service';
 
 const VALID_TRANSITIONS: Record<PrismaAttentionStatus, PrismaAttentionStatus[]> = {
   PENDING: ['ACKNOWLEDGED', 'IN_PROGRESS', 'RESOLVED', 'CANCELED'],
@@ -28,6 +29,7 @@ export class AttentionService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly realtime: RealtimeGateway,
+    private readonly notifications: NotificationsService,
   ) {}
 
   async createFromClient(
@@ -111,6 +113,17 @@ export class AttentionService {
         SocketRooms.branchWaiter(created.branchId, created.assignedWaiterId),
         SocketEvents.ATTENTION_REQUESTED,
         created,
+      );
+      void this.notifications.sendToUser(
+        tableRef.organizationId,
+        created.assignedWaiterId,
+        {
+          title: `Mesa ${created.tableSession.diningTable.number} te llama`,
+          body: created.reason || 'Solicitud de atención general',
+          url: '/waiter',
+          tag: `attention-${created.id}`,
+          urgent: true,
+        },
       );
     }
 

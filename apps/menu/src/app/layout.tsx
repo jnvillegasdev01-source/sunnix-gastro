@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import { Cinzel, Plus_Jakarta_Sans } from 'next/font/google';
+import { Toaster } from 'sonner';
 import './globals.css';
 
 const cinzel = Cinzel({
@@ -32,7 +33,10 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="es" className={`${cinzel.variable} ${plusJakarta.variable}`}>
-      <body className="min-h-screen antialiased">{children}</body>
+      <body className="min-h-screen antialiased">
+        {children}
+        <Toaster position="top-center" richColors theme="dark" />
+      </body>
     </html>
   );
 }
